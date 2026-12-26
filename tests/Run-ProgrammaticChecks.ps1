@@ -32,7 +32,7 @@ if (-not [System.IO.File]::Exists($envResolversPath)) {
 }
 . $envResolversPath
 
-$allSuites = @('EncodingAndSyntax', 'Registration', 'ScannerUnit', 'SidecarApi', 'RunnerContract', 'Lint')
+$allSuites = @('EncodingAndSyntax', 'Registration', 'ScannerUnit', 'SidecarApi', 'BrowserUi', 'RunnerContract', 'Lint')
 if (@($Only).Count -gt 0) {
     $normOnly = @($Only | ForEach-Object { $_.Split(',') } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     foreach ($o in $normOnly) {
@@ -142,6 +142,30 @@ function Invoke-SingleSuite {
                 if ($res.ExitCode -ne 0) { throw "Test-SidecarApi.mjs exited with code $($res.ExitCode)" }
                 $details = "Node ($nodeExe) API suite passed"
             }
+            'BrowserUi' {
+                $browserExe = Resolve-ChromiumCommand -Optional
+                if ([string]::IsNullOrWhiteSpace($browserExe)) {
+                    if ($CiOnly -or $env:CI -eq 'true' -or $env:GITHUB_ACTIONS -eq 'true') {
+                        throw 'No Chromium/Chrome/Edge executable found for BrowserUi in CI.'
+                    }
+                    $status = 'SKIP'
+                    $details = 'SKIP: no local Chromium/Chrome/Edge executable found'
+                    break
+                }
+                $nodeExe = Resolve-AgyNodeCommand -AllowSystemNodeFallback
+                $loaderUri = Resolve-SidecarSdkLoaderOrMockUri -RepoRoot $repoRoot -ForceMock:$CiOnly
+                $testFile = Join-Path $PSScriptRoot 'Test-BrowserUi.mjs'
+                $extraEnv = @{
+                    ANTIGRAVITY_TEST_BROWSER = $browserExe
+                }
+                if (-not [string]::IsNullOrWhiteSpace($env:AGY_BROWSER_ARTIFACT_DIR)) {
+                    $extraEnv['AGY_BROWSER_ARTIFACT_DIR'] = $env:AGY_BROWSER_ARTIFACT_DIR
+                }
+                $res = Invoke-CapturedProcess -FilePath $nodeExe -Arguments @("--import=$loaderUri", '--test', $testFile) -ExtraEnv $extraEnv
+                $outputLines = $res.Output
+                if ($res.ExitCode -ne 0) { throw "Test-BrowserUi.mjs exited with code $($res.ExitCode)" }
+                $details = "Chromium UI suite passed ($browserExe)"
+            }
             'RunnerContract' {
                 $scriptPath = Join-Path $PSScriptRoot 'Test-RunnerContract.ps1'
                 $res = Invoke-CapturedProcess -FilePath 'powershell.exe' -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $scriptPath)
@@ -223,7 +247,7 @@ function Invoke-SingleSuite {
 $totalSw = [System.Diagnostics.Stopwatch]::StartNew()
 $results = New-Object System.Collections.Generic.List[object]
 
-$parallelEligible = @('EncodingAndSyntax', 'Registration', 'ScannerUnit', 'SidecarApi')
+$parallelEligible = @('EncodingAndSyntax', 'Registration', 'ScannerUnit', 'SidecarApi', 'BrowserUi')
 $useParallel = (-not $Sequential) -and (@($selectedSuites).Count -gt 1)
 
 if ($useParallel) {
