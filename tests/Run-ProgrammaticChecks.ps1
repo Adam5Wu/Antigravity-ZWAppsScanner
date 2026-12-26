@@ -32,18 +32,18 @@ if (-not [System.IO.File]::Exists($envResolversPath)) {
 }
 . $envResolversPath
 
-$allSuites = @('EncodingAndSyntax', 'Registration', 'ScannerUnit', 'SidecarApi', 'Lint')
-$selectedSuites = if ($Only.Count -gt 0) {
+$allSuites = @('EncodingAndSyntax', 'Registration', 'ScannerUnit', 'SidecarApi', 'RunnerContract', 'Lint')
+if (@($Only).Count -gt 0) {
     $normOnly = @($Only | ForEach-Object { $_.Split(',') } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     foreach ($o in $normOnly) {
         if ($allSuites -notcontains $o) {
             throw "Unknown suite '$o'. Valid suites: $($allSuites -join ', ')"
         }
     }
-    $normOnly
+    $selectedSuites = @($normOnly)
 }
 else {
-    $allSuites
+    $selectedSuites = @($allSuites)
 }
 
 function Invoke-CapturedProcess {
@@ -142,6 +142,13 @@ function Invoke-SingleSuite {
                 if ($res.ExitCode -ne 0) { throw "Test-SidecarApi.mjs exited with code $($res.ExitCode)" }
                 $details = "Node ($nodeExe) API suite passed"
             }
+            'RunnerContract' {
+                $scriptPath = Join-Path $PSScriptRoot 'Test-RunnerContract.ps1'
+                $res = Invoke-CapturedProcess -FilePath 'powershell.exe' -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $scriptPath)
+                $outputLines = $res.Output
+                if ($res.ExitCode -ne 0) { throw "Test-RunnerContract.ps1 exited with code $($res.ExitCode)" }
+                $details = 'Runner contract regression suite passed'
+            }
             'Lint' {
                 $ran = New-Object System.Collections.Generic.List[string]
                 $skipped = New-Object System.Collections.Generic.List[string]
@@ -217,7 +224,7 @@ $totalSw = [System.Diagnostics.Stopwatch]::StartNew()
 $results = New-Object System.Collections.Generic.List[object]
 
 $parallelEligible = @('EncodingAndSyntax', 'Registration', 'ScannerUnit', 'SidecarApi')
-$useParallel = (-not $Sequential) -and ($selectedSuites.Count -gt 1)
+$useParallel = (-not $Sequential) -and (@($selectedSuites).Count -gt 1)
 
 if ($useParallel) {
     $jobs = New-Object System.Collections.Generic.List[object]
@@ -226,7 +233,12 @@ if ($useParallel) {
         if ($parallelEligible -contains $s) {
             $job = Start-Job -ScriptBlock {
                 param($RunnerPath, $SuiteName, $IsCiOnly)
+                $ErrorActionPreference = 'Stop'
+                $global:LASTEXITCODE = 0
                 & $RunnerPath -Only $SuiteName -Sequential -CiOnly:$IsCiOnly -QuietPass
+                if ($LASTEXITCODE -ne 0) {
+                    throw "Suite '$SuiteName' failed with exit code $LASTEXITCODE."
+                }
             } -ArgumentList $MyInvocation.MyCommand.Path, $s, ([bool]$CiOnly)
             $jobs.Add([pscustomobject]@{
                 Suite = $s
@@ -239,21 +251,67 @@ if ($useParallel) {
         }
     }
 
+    $pending = @{}
     foreach ($entry in $jobs) {
-        [void](Wait-Job -Job $entry.Job)
+        $pending[$entry.Job.Id] = $entry
+    }
+    $completedEntries = New-Object System.Collections.Generic.List[object]
+    while ($pending.Count -gt 0) {
+        $activeJobObjs = @($pending.Values | ForEach-Object { $_.Job })
+        $doneJob = Wait-Job -Job $activeJobObjs -Any
+        $entry = $pending[$doneJob.Id]
         $entry.Sw.Stop()
-        $jobOut = Receive-Job -Job $entry.Job 2>&1
-        $failed = ($entry.Job.State -ne 'Completed')
+        $pending.Remove($doneJob.Id)
+        $completedEntries.Add($entry)
+    }
+
+    foreach ($entry in $completedEntries) {
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $jobOut = @(Receive-Job -Job $entry.Job 2>&1)
+        }
+        finally {
+            $ErrorActionPreference = $prevEap
+        }
+        $childFailed = (@($entry.Job.ChildJobs | Where-Object { $_.JobStateInfo.State -ne 'Completed' }).Count -gt 0)
+        $hasErrorRecord = (@($jobOut | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] }).Count -gt 0)
+        $failed = ($entry.Job.State -ne 'Completed') -or $childFailed -or $hasErrorRecord
+        $reasonMsgs = @(
+            $entry.Job.ChildJobs |
+                Where-Object { $null -ne $_.JobStateInfo.Reason } |
+                ForEach-Object { $_.JobStateInfo.Reason.Message }
+        )
         Remove-Job -Job $entry.Job -Force
 
-        $lines = @($jobOut | ForEach-Object { if ($null -ne $_) { $_.ToString() } })
+        $lines = @(
+            $jobOut | ForEach-Object {
+                if ($null -eq $_) { return }
+                if ($_ -is [System.Management.Automation.ErrorRecord]) {
+                    $_.Exception.Message
+                }
+                else {
+                    $_.ToString()
+                }
+            }
+        )
         $status = if ($failed) { 'FAIL' } else { 'PASS' }
-        $details = if ($failed) { ($lines | Select-Object -Last 3) -join ' | ' } else { "$($entry.Suite) passed" }
+        $details = if ($failed) {
+            if ($lines.Count -gt 0) { ($lines | Select-Object -Last 3) -join ' | ' }
+            elseif ($reasonMsgs.Count -gt 0) { $reasonMsgs -join ' | ' }
+            else { "$($entry.Suite) failed" }
+        }
+        else {
+            "$($entry.Suite) passed"
+        }
 
         if (-not $QuietPass -or $failed) {
             Write-Host ("==> {0} [{1}]" -f $entry.Suite, $status) -ForegroundColor $(if ($failed) { 'Red' } else { 'Cyan' })
             foreach ($ln in $lines) {
                 Write-Host $ln
+            }
+            if ($failed -and $lines.Count -eq 0 -and $reasonMsgs.Count -gt 0) {
+                Write-Host ($reasonMsgs -join ' | ') -ForegroundColor Red
             }
         }
         $results.Add([pscustomobject]@{
@@ -272,6 +330,9 @@ if ($useParallel) {
         if (-not $QuietPass -or $r.Status -eq 'FAIL') {
             foreach ($ln in @($r.Output)) {
                 Write-Host $ln
+            }
+            if ($r.Status -eq 'FAIL') {
+                Write-Host ("  [FAIL] {0}: {1}" -f $r.Name, $r.Details) -ForegroundColor Red
             }
         }
         $results.Add([pscustomobject]@{
