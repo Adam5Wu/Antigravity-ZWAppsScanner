@@ -13,8 +13,8 @@
 
 import http from 'node:http';
 import { networkInterfaces } from 'node:os';
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { performance } from 'node:perf_hooks';
+import { isEntrypoint } from '../../shared/js/sidecarBootstrap.mjs';
 
 export const DEFAULT_SCAN_CONFIG = {
   prefix: '192.168.1',
@@ -816,10 +816,7 @@ export async function waitForRebootCompletion(ip, previousBootSerial, { initialD
 }
 
 // Standalone CLI entrypoint: `node scanner.mjs [range]`
-if (
-  process.argv[1] &&
-  fileURLToPath(import.meta.url).toLowerCase() === resolve(process.argv[1]).toLowerCase()
-) {
+if (isEntrypoint(import.meta.url, process.argv[1])) {
   const arg = process.argv[2];
   const cfg = arg ? parseRangeExpression(arg) : detectDefaultScanConfig();
   const ips = buildTargetIps(cfg);

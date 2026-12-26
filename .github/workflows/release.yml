@@ -1,0 +1,18 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: Adam5Wu/Antigravity-PluginCommon/.github/workflows/plugin-release.yml@dev
+    with:
+      plugin_id: esp-zw-app-scanner
+      has_python: false
+      test_runner: tests/Run-ProgrammaticChecks.ps1
+      eslint_targets: '.'

@@ -1,0 +1,16 @@
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+
+jobs:
+  ci:
+    uses: Adam5Wu/Antigravity-PluginCommon/.github/workflows/plugin-ci.yml@dev
+    with:
+      plugin_id: esp-zw-app-scanner
+      has_python: false
+      test_runner: tests/Run-ProgrammaticChecks.ps1
+      eslint_targets: '.'

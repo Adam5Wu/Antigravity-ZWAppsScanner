@@ -1,6 +1,9 @@
 # Node.js dependencies (if installed locally)
 node_modules/
 
+# Release build artifacts
+dist/
+
 # Runtime state, logs & atomic write temporaries
 state.json
 *.tmp
