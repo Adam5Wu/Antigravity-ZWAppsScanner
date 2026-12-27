@@ -20,6 +20,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $script:Passed = 0
 $script:Failed = 0
+$script:RegisteredCases = New-Object System.Collections.Generic.List[object]
 
 function Assert-True {
     param([bool]$Condition, [string]$Message)
@@ -33,6 +34,14 @@ function Assert-Equal {
     if ($Actual -ne $Expected) {
         throw "Assertion failed ($Message): expected '$Expected', got '$Actual'."
     }
+}
+
+function Register-TestCase {
+    param([string]$Name, [scriptblock]$Body)
+    $script:RegisteredCases.Add([pscustomobject]@{
+        Name = $Name
+        Body = $Body
+    })
 }
 
 function Invoke-TestCase {
@@ -56,7 +65,7 @@ try {
     $pluginJson = ([System.IO.File]::ReadAllText((Join-Path $repoRoot 'plugin.json'), $utf8Strict)) | ConvertFrom-Json
     $expectedTag = "v$($pluginJson.version)"
 
-    Invoke-TestCase 'Register-Plugin: self-contained install copies shared/, LICENSE, ui/*.js & excludes screenshots' {
+    Register-TestCase 'Register-Plugin: self-contained install copies shared/, LICENSE, ui/*.js & excludes screenshots' {
         $dest = Join-Path $tempRoot 'reg_self'
         & $registerScript -PluginRoot $dest
 
@@ -90,6 +99,7 @@ try {
                 'assets\panel-screenshot-dark.png',
                 'assets\panel-screenshot-light.png',
                 'shared\.git',
+                'shared\test',
                 'shared\tests'
             ) `
             -ThrowOnFailure
@@ -100,8 +110,10 @@ try {
         Assert-True (-not [string]::IsNullOrWhiteSpace($sidecarCfg.env.ZWAPPS_SCANNER_SYNCED_AT)) 'Synced timestamp stamped'
     }
 
-    Invoke-TestCase 'Register-Plugin: -PluginDir alias prunes stale files, screenshots & __pycache__ while preserving logs' {
-        $dest = Join-Path $tempRoot 'reg_self'
+    Register-TestCase 'Register-Plugin: -PluginDir alias prunes stale files, screenshots & __pycache__ while preserving logs' {
+        $dest = Join-Path $tempRoot 'reg_prune'
+        & $registerScript -PluginRoot $dest
+
         $staleJs = Join-Path $dest 'sidecars\scanner\obsolete.js'
         $stalePng = Join-Path $dest 'assets\panel-screenshot-dark.png'
         $stalePyDir = Join-Path $dest 'sidecars\scanner\__pycache__'
@@ -121,8 +133,12 @@ try {
         Assert-True ([System.IO.File]::Exists($keepLog)) 'Log file preserved'
     }
 
-    Invoke-TestCase 'Register-Plugin: -LinkSource links main.mjs and prunes copied sidecar files' {
-        $dest = Join-Path $tempRoot 'reg_self'
+    Register-TestCase 'Register-Plugin: -LinkSource links main.mjs and prunes copied sidecar files' {
+        $dest = Join-Path $tempRoot 'reg_link'
+        & $registerScript -PluginRoot $dest
+        Assert-True ([System.IO.File]::Exists((Join-Path $dest 'sidecars\scanner\main.mjs'))) 'Initial self-contained main.mjs exists before linking'
+        Assert-True ([System.IO.File]::Exists((Join-Path $dest 'shared\js\sidecarBootstrap.mjs'))) 'Initial shared/ exists before linking'
+
         & $registerScript -PluginRoot $dest -LinkSource
 
         $sidecarCfg = ([System.IO.File]::ReadAllText((Join-Path $dest 'sidecars\scanner\sidecar.json'), $utf8Strict)) | ConvertFrom-Json
@@ -132,8 +148,9 @@ try {
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $dest 'shared\js\sidecarBootstrap.mjs'))) 'Copied shared/ pruned when linked'
     }
 
-    Invoke-TestCase 'Release Zip: Build-PluginRelease + unpack without git + isolated Register-Plugin + import check' {
-        $distDir = Join-Path $tempRoot 'dist'
+    Register-TestCase 'Release Zip: Build-PluginRelease + unpack without git + isolated Register-Plugin + import check' {
+        $zipWork = Join-Path $tempRoot 'reg_zip'
+        $distDir = Join-Path $zipWork 'dist'
         $releaseRes = & $buildReleaseScript -RepoRoot $repoRoot -TagName $expectedTag -OutputDir $distDir
         $zipPath = $releaseRes.ZipPath
         $sumsPath = $releaseRes.Sha256Sums
@@ -146,15 +163,16 @@ try {
         $actualHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
         Assert-Equal $sumsText "$actualHash  $zipName" 'SHA256SUMS.txt matches release zip digest'
 
-        $unpackedDir = Join-Path $tempRoot 'unpacked_zip'
+        $unpackedDir = Join-Path $zipWork 'unpacked_zip'
         [System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $unpackedDir)
 
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir '.git'))) 'No .git in release zip'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'shared\.git'))) 'No shared/.git in release zip'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'shared\test'))) 'No shared/test in release zip'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'tests'))) 'No tests/ in release zip'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'assets\panel-screenshot-dark.png'))) 'No dev screenshots in release zip'
 
-        $installedFromZip = Join-Path $tempRoot 'installed_from_zip'
+        $installedFromZip = Join-Path $zipWork 'installed_from_zip'
         & (Join-Path $unpackedDir 'Register-Plugin.ps1') -PluginRoot $installedFromZip
 
         $valid = Test-PluginRegisteredLayout `
@@ -175,7 +193,9 @@ try {
             ) `
             -ForbiddenRelPaths @(
                 'assets\panel-screenshot-dark.png',
-                'assets\panel-screenshot-light.png'
+                'assets\panel-screenshot-light.png',
+                'shared\test',
+                'shared\tests'
             ) `
             -ThrowOnFailure
         Assert-True $valid 'Installed layout from unpacked zip is valid'
@@ -186,6 +206,11 @@ try {
         $global:LASTEXITCODE = 0
         & $nodeExe --input-type=module -e "const m = await import('$installedMainUri'); if (typeof m.startSidecar !== 'function') process.exit(2);"
         Assert-Equal $LASTEXITCODE 0 'Standalone installed main.mjs imports cleanly via Node'
+    }
+
+    Invoke-OrderedTestCases -Cases @($script:RegisteredCases.ToArray()) -Salt 'Test-Registration' -InvokeCase {
+        param($caseItem)
+        Invoke-TestCase -Name $caseItem.Name -Body $caseItem.Body
     }
 }
 finally {

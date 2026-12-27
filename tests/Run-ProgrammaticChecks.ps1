@@ -19,7 +19,17 @@ param(
     [switch]$QuietPass,
 
     [Parameter(Mandatory = $false)]
-    [switch]$CiOnly
+    [switch]$CiOnly,
+
+    [Parameter(Mandatory = $false)]
+    [ValidateSet('shuffle', 'reverse', 'canonical')]
+    [string]$Order = 'shuffle',
+
+    [Parameter(Mandatory = $false)]
+    [Nullable[int]]$OrderSeed = $null,
+
+    [Parameter(Mandatory = $false)]
+    [switch]$NoRamTemp
 )
 
 Set-StrictMode -Version Latest
@@ -244,150 +254,190 @@ function Invoke-SingleSuite {
     }
 }
 
+$savedOrderEnv = [System.Environment]::GetEnvironmentVariable('AGY_TEST_ORDER', 'Process')
+$savedSeedEnv = [System.Environment]::GetEnvironmentVariable('AGY_TEST_SEED', 'Process')
+$orderCfg = Resolve-TestOrderConfig `
+    -Order $Order `
+    -OrderExplicit:($PSBoundParameters.ContainsKey('Order')) `
+    -OrderSeed $OrderSeed `
+    -SeedExplicit:($PSBoundParameters.ContainsKey('OrderSeed')) `
+    -Quiet:$QuietPass
+
 $totalSw = [System.Diagnostics.Stopwatch]::StartNew()
 $results = New-Object System.Collections.Generic.List[object]
 
 $parallelEligible = @('EncodingAndSyntax', 'Registration', 'ScannerUnit', 'SidecarApi', 'BrowserUi')
+$suiteWeights = @{
+    'BrowserUi'         = 50
+    'Registration'      = 40
+    'SidecarApi'        = 30
+    'ScannerUnit'       = 20
+    'RunnerContract'    = 15
+    'EncodingAndSyntax' = 10
+    'Lint'              = 10
+}
 $useParallel = (-not $Sequential) -and (@($selectedSuites).Count -gt 1)
+$ramScratch = $null
 
-if ($useParallel) {
-    $jobs = New-Object System.Collections.Generic.List[object]
-    $remainingSerial = New-Object System.Collections.Generic.List[string]
-    foreach ($s in $selectedSuites) {
-        if ($parallelEligible -contains $s) {
+try {
+    $ramScratch = Enter-TestRamScratch -ProjectName 'Antigravity-ZWAppsScanner' -NoRamTemp:($NoRamTemp -or $CiOnly) -Quiet:$QuietPass
+
+    if ($useParallel) {
+        $jobs = New-Object System.Collections.Generic.List[object]
+        $parallelCandidates = New-Object System.Collections.Generic.List[string]
+        $remainingSerial = New-Object System.Collections.Generic.List[string]
+        foreach ($s in $selectedSuites) {
+            if ($parallelEligible -contains $s) {
+                $parallelCandidates.Add($s)
+            }
+            else {
+                $remainingSerial.Add($s)
+            }
+        }
+        $parallelOrdered = @(
+            $parallelCandidates | Sort-Object -Property @{
+                Expression = { if ($suiteWeights.ContainsKey($_)) { [int]$suiteWeights[$_] } else { 0 } }
+                Descending = $true
+            }
+        )
+
+        foreach ($s in $parallelOrdered) {
             $job = Start-Job -ScriptBlock {
-                param($RunnerPath, $SuiteName, $IsCiOnly)
+                param($RunnerPath, $SuiteName, $IsCiOnly, $OrderMode, $SeedValue)
                 $ErrorActionPreference = 'Stop'
                 $global:LASTEXITCODE = 0
-                & $RunnerPath -Only $SuiteName -Sequential -CiOnly:$IsCiOnly -QuietPass
+                & $RunnerPath -Only $SuiteName -Sequential -CiOnly:$IsCiOnly -NoRamTemp -Order $OrderMode -OrderSeed $SeedValue -QuietPass
                 if ($LASTEXITCODE -ne 0) {
                     throw "Suite '$SuiteName' failed with exit code $LASTEXITCODE."
                 }
-            } -ArgumentList $MyInvocation.MyCommand.Path, $s, ([bool]$CiOnly)
+            } -ArgumentList $MyInvocation.MyCommand.Path, $s, ([bool]$CiOnly), $orderCfg.Mode, $orderCfg.Seed
             $jobs.Add([pscustomobject]@{
                 Suite = $s
                 Job   = $job
                 Sw    = [System.Diagnostics.Stopwatch]::StartNew()
             })
         }
-        else {
-            $remainingSerial.Add($s)
-        }
-    }
 
-    $pending = @{}
-    foreach ($entry in $jobs) {
-        $pending[$entry.Job.Id] = $entry
-    }
-    $completedEntries = New-Object System.Collections.Generic.List[object]
-    while ($pending.Count -gt 0) {
-        $activeJobObjs = @($pending.Values | ForEach-Object { $_.Job })
-        $doneJob = Wait-Job -Job $activeJobObjs -Any
-        $entry = $pending[$doneJob.Id]
-        $entry.Sw.Stop()
-        $pending.Remove($doneJob.Id)
-        $completedEntries.Add($entry)
-    }
-
-    foreach ($entry in $completedEntries) {
-        $prevEap = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        try {
-            $jobOut = @(Receive-Job -Job $entry.Job 2>&1)
+        $pending = @{}
+        foreach ($entry in $jobs) {
+            $pending[$entry.Job.Id] = $entry
         }
-        finally {
-            $ErrorActionPreference = $prevEap
+        $completedEntries = New-Object System.Collections.Generic.List[object]
+        while ($pending.Count -gt 0) {
+            $activeJobObjs = @($pending.Values | ForEach-Object { $_.Job })
+            $doneJob = Wait-Job -Job $activeJobObjs -Any
+            $entry = $pending[$doneJob.Id]
+            $entry.Sw.Stop()
+            $pending.Remove($doneJob.Id)
+            $completedEntries.Add($entry)
         }
-        $childFailed = (@($entry.Job.ChildJobs | Where-Object { $_.JobStateInfo.State -ne 'Completed' }).Count -gt 0)
-        $hasErrorRecord = (@($jobOut | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] }).Count -gt 0)
-        $failed = ($entry.Job.State -ne 'Completed') -or $childFailed -or $hasErrorRecord
-        $reasonMsgs = @(
-            $entry.Job.ChildJobs |
-                Where-Object { $null -ne $_.JobStateInfo.Reason } |
-                ForEach-Object { $_.JobStateInfo.Reason.Message }
-        )
-        Remove-Job -Job $entry.Job -Force
 
-        $lines = @(
-            $jobOut | ForEach-Object {
-                if ($null -eq $_) { return }
-                if ($_ -is [System.Management.Automation.ErrorRecord]) {
-                    $_.Exception.Message
+        foreach ($entry in $completedEntries) {
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                $jobOut = @(Receive-Job -Job $entry.Job 2>&1)
+            }
+            finally {
+                $ErrorActionPreference = $prevEap
+            }
+            $childFailed = (@($entry.Job.ChildJobs | Where-Object { $_.JobStateInfo.State -ne 'Completed' }).Count -gt 0)
+            $hasErrorRecord = (@($jobOut | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] }).Count -gt 0)
+            $failed = ($entry.Job.State -ne 'Completed') -or $childFailed -or $hasErrorRecord
+            $reasonMsgs = @(
+                $entry.Job.ChildJobs |
+                    Where-Object { $null -ne $_.JobStateInfo.Reason } |
+                    ForEach-Object { $_.JobStateInfo.Reason.Message }
+            )
+            Remove-Job -Job $entry.Job -Force
+
+            $lines = @(
+                $jobOut | ForEach-Object {
+                    if ($null -eq $_) { return }
+                    if ($_ -is [System.Management.Automation.ErrorRecord]) {
+                        $_.Exception.Message
+                    }
+                    else {
+                        $_.ToString()
+                    }
                 }
-                else {
-                    $_.ToString()
+            )
+            $status = if ($failed) { 'FAIL' } else { 'PASS' }
+            $details = if ($failed) {
+                if ($lines.Count -gt 0) { ($lines | Select-Object -Last 3) -join ' | ' }
+                elseif ($reasonMsgs.Count -gt 0) { $reasonMsgs -join ' | ' }
+                else { "$($entry.Suite) failed" }
+            }
+            else {
+                "$($entry.Suite) passed"
+            }
+
+            if (-not $QuietPass -or $failed) {
+                Write-Host ("==> {0} [{1}]" -f $entry.Suite, $status) -ForegroundColor $(if ($failed) { 'Red' } else { 'Cyan' })
+                foreach ($ln in $lines) {
+                    Write-Host $ln
+                }
+                if ($failed -and $lines.Count -eq 0 -and $reasonMsgs.Count -gt 0) {
+                    Write-Host ($reasonMsgs -join ' | ') -ForegroundColor Red
                 }
             }
-        )
-        $status = if ($failed) { 'FAIL' } else { 'PASS' }
-        $details = if ($failed) {
-            if ($lines.Count -gt 0) { ($lines | Select-Object -Last 3) -join ' | ' }
-            elseif ($reasonMsgs.Count -gt 0) { $reasonMsgs -join ' | ' }
-            else { "$($entry.Suite) failed" }
-        }
-        else {
-            "$($entry.Suite) passed"
+            $results.Add([pscustomobject]@{
+                Name           = $entry.Suite
+                Status         = $status
+                ElapsedSeconds = $entry.Sw.Elapsed.TotalSeconds
+                Details        = $details
+            })
         }
 
-        if (-not $QuietPass -or $failed) {
-            Write-Host ("==> {0} [{1}]" -f $entry.Suite, $status) -ForegroundColor $(if ($failed) { 'Red' } else { 'Cyan' })
-            foreach ($ln in $lines) {
-                Write-Host $ln
+        foreach ($s in $remainingSerial) {
+            if (-not $QuietPass) {
+                Write-Host ("==> Running {0}..." -f $s) -ForegroundColor Cyan
             }
-            if ($failed -and $lines.Count -eq 0 -and $reasonMsgs.Count -gt 0) {
-                Write-Host ($reasonMsgs -join ' | ') -ForegroundColor Red
+            $r = Invoke-SingleSuite -SuiteName $s
+            if (-not $QuietPass -or $r.Status -eq 'FAIL') {
+                foreach ($ln in @($r.Output)) {
+                    Write-Host $ln
+                }
+                if ($r.Status -eq 'FAIL') {
+                    Write-Host ("  [FAIL] {0}: {1}" -f $r.Name, $r.Details) -ForegroundColor Red
+                }
             }
+            $results.Add([pscustomobject]@{
+                Name           = $r.Name
+                Status         = $r.Status
+                ElapsedSeconds = $r.ElapsedSeconds
+                Details        = $r.Details
+            })
         }
-        $results.Add([pscustomobject]@{
-            Name           = $entry.Suite
-            Status         = $status
-            ElapsedSeconds = $entry.Sw.Elapsed.TotalSeconds
-            Details        = $details
-        })
     }
-
-    foreach ($s in $remainingSerial) {
-        if (-not $QuietPass) {
-            Write-Host ("==> Running {0}..." -f $s) -ForegroundColor Cyan
-        }
-        $r = Invoke-SingleSuite -SuiteName $s
-        if (-not $QuietPass -or $r.Status -eq 'FAIL') {
-            foreach ($ln in @($r.Output)) {
-                Write-Host $ln
+    else {
+        $orderedSerialSuites = Get-OrderedTestItems -Items $selectedSuites -Mode $orderCfg.Mode -Seed $orderCfg.Seed -Salt 'Run-ProgrammaticChecks'
+        foreach ($s in $orderedSerialSuites) {
+            if (-not $QuietPass) {
+                Write-Host ("==> Running {0}..." -f $s) -ForegroundColor Cyan
             }
-            if ($r.Status -eq 'FAIL') {
-                Write-Host ("  [FAIL] {0}: {1}" -f $r.Name, $r.Details) -ForegroundColor Red
+            $r = Invoke-SingleSuite -SuiteName $s
+            if (-not $QuietPass -or $r.Status -eq 'FAIL') {
+                foreach ($ln in @($r.Output)) {
+                    Write-Host $ln
+                }
+                if ($r.Status -eq 'FAIL') {
+                    Write-Host ("  [FAIL] {0}: {1}" -f $r.Name, $r.Details) -ForegroundColor Red
+                }
             }
+            $results.Add([pscustomobject]@{
+                Name           = $r.Name
+                Status         = $r.Status
+                ElapsedSeconds = $r.ElapsedSeconds
+                Details        = $r.Details
+            })
         }
-        $results.Add([pscustomobject]@{
-            Name           = $r.Name
-            Status         = $r.Status
-            ElapsedSeconds = $r.ElapsedSeconds
-            Details        = $r.Details
-        })
     }
 }
-else {
-    foreach ($s in $selectedSuites) {
-        if (-not $QuietPass) {
-            Write-Host ("==> Running {0}..." -f $s) -ForegroundColor Cyan
-        }
-        $r = Invoke-SingleSuite -SuiteName $s
-        if (-not $QuietPass -or $r.Status -eq 'FAIL') {
-            foreach ($ln in @($r.Output)) {
-                Write-Host $ln
-            }
-            if ($r.Status -eq 'FAIL') {
-                Write-Host ("  [FAIL] {0}: {1}" -f $r.Name, $r.Details) -ForegroundColor Red
-            }
-        }
-        $results.Add([pscustomobject]@{
-            Name           = $r.Name
-            Status         = $r.Status
-            ElapsedSeconds = $r.ElapsedSeconds
-            Details        = $r.Details
-        })
-    }
+finally {
+    Exit-TestRamScratch -Handle $ramScratch -Quiet:$QuietPass
+    if ($null -eq $savedOrderEnv) { Remove-Item Env:\AGY_TEST_ORDER -ErrorAction SilentlyContinue } else { $env:AGY_TEST_ORDER = $savedOrderEnv }
+    if ($null -eq $savedSeedEnv) { Remove-Item Env:\AGY_TEST_SEED -ErrorAction SilentlyContinue } else { $env:AGY_TEST_SEED = $savedSeedEnv }
 }
 
 $totalSw.Stop()
@@ -395,6 +445,8 @@ $summary = Write-PerfBudgetSummary `
     -Results @($results.ToArray()) `
     -TotalElapsedSeconds $totalSw.Elapsed.TotalSeconds `
     -JsonReport $JsonReport `
+    -OrderMode $orderCfg.Mode `
+    -OrderSeed $orderCfg.Seed `
     -QuietPass:$QuietPass
 
 if ($summary.TotalFailed -gt 0) {

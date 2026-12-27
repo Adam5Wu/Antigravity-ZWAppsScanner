@@ -11,6 +11,7 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $repoRoot 'shared\ps\SafeDelete.ps1')
+. (Join-Path $repoRoot 'shared\ps\TestEnvResolvers.ps1')
 
 $runnerPath = Join-Path $repoRoot 'tests\Run-ProgrammaticChecks.ps1'
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('zw_runner_test_' + [Guid]::NewGuid().ToString('N'))
@@ -18,6 +19,7 @@ $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('zw_runner_test_' + [Gu
 
 $script:Passed = 0
 $script:Failed = 0
+$script:RegisteredCases = New-Object System.Collections.Generic.List[object]
 
 function Assert-True {
     param([bool]$Condition, [string]$Message)
@@ -31,6 +33,14 @@ function Assert-Equal {
     if ($Actual -ne $Expected) {
         throw "Assertion failed ($Message): expected '$Expected', got '$Actual'."
     }
+}
+
+function Register-TestCase {
+    param([string]$Name, [scriptblock]$Body)
+    $script:RegisteredCases.Add([pscustomobject]@{
+        Name = $Name
+        Body = $Body
+    })
 }
 
 function Invoke-TestCase {
@@ -47,7 +57,7 @@ function Invoke-TestCase {
 }
 
 try {
-    Invoke-TestCase 'Runner handles single-suite -Only without -Sequential under StrictMode' {
+    Register-TestCase 'Runner handles single-suite -Only without -Sequential under StrictMode' {
         $prevEap = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
         try {
@@ -61,11 +71,12 @@ try {
         Assert-Equal $singleEc 0 ("Single-suite -Only Lint failed: " + ($singleOut -join ' '))
     }
 
-    Invoke-TestCase 'Runner parallel Start-Job propagates non-zero sub-suite exit code' {
+    Register-TestCase 'Runner parallel Start-Job propagates non-zero sub-suite exit code' {
         $probeRoot = Join-Path $tempRoot 'runner_fail_probe'
         foreach ($d in @('shared\ps', 'tests')) {
             [void][System.IO.Directory]::CreateDirectory((Join-Path $probeRoot $d))
         }
+        [System.IO.File]::Copy((Join-Path $repoRoot 'shared\ps\SafeDelete.ps1'), (Join-Path $probeRoot 'shared\ps\SafeDelete.ps1'), $true)
         [System.IO.File]::Copy((Join-Path $repoRoot 'shared\ps\TestEnvResolvers.ps1'), (Join-Path $probeRoot 'shared\ps\TestEnvResolvers.ps1'), $true)
         [System.IO.File]::Copy($runnerPath, (Join-Path $probeRoot 'tests\Run-ProgrammaticChecks.ps1'), $true)
         $utf8Bom = New-Object System.Text.UTF8Encoding($true)
@@ -83,6 +94,11 @@ try {
             $ErrorActionPreference = $prevEap
         }
         Assert-True ($failEc -ne 0) ("Parallel Start-Job runner must exit non-zero on failing sub-suite, got $failEc; output: " + ($failOut -join ' '))
+    }
+
+    Invoke-OrderedTestCases -Cases @($script:RegisteredCases.ToArray()) -Salt 'Test-RunnerContract' -InvokeCase {
+        param($caseItem)
+        Invoke-TestCase -Name $caseItem.Name -Body $caseItem.Body
     }
 }
 finally {

@@ -154,7 +154,7 @@ Write-TextAtomicUtf8NoBom -Path (Join-Path $regDir 'sidecars\scanner\sidecar.jso
 [void](Test-PluginRegisteredLayout `
     -PluginRoot $regDir `
     -RequiredRelPaths $requiredLayout `
-    -ForbiddenRelPaths @('assets\panel-screenshot-dark.png', 'assets\panel-screenshot-light.png') `
+    -ForbiddenRelPaths @('assets\panel-screenshot-dark.png', 'assets\panel-screenshot-light.png', 'shared\test') `
     -ThrowOnFailure)
 
 Write-Host "Registered plugin 'esp-zw-app-scanner' -> $targetDesc" -ForegroundColor Green
