@@ -5,12 +5,16 @@ import path from 'node:path';
 import test from 'node:test';
 
 import {
+  createEnvGuard,
   launchBrowser,
   resolveChromiumExecutable,
   runWithFailureArtifacts,
   shouldFailOnMissingBrowser,
+  waitUntil,
 } from '../shared/test/headlessBrowser.mjs';
 import { startSidecar } from '../sidecars/scanner/main.mjs';
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function makeDevice(ip, overrides = {}) {
   return {
@@ -32,25 +36,24 @@ function makeDevice(ip, overrides = {}) {
   };
 }
 
-function createSavedEnv() {
-  const keys = [
-    'ANTIGRAVITY_LS_ADDRESS',
-    'ANTIGRAVITY_CSRF_TOKEN',
-    'ANTIGRAVITY_SIDECAR_WEB_PORT',
-    'ANTIGRAVITY_SIDECAR_UI_TOKEN',
-  ];
-  const saved = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
-  return {
-    restore() {
-      for (const [k, v] of Object.entries(saved)) {
-        if (v === undefined) delete process.env[k];
-        else process.env[k] = v;
-      }
-    },
-  };
+async function withPage(browser, artifactName, fn) {
+  const page = await browser.newPage();
+  try {
+    return await runWithFailureArtifacts(page, artifactName, () => fn(page));
+  } finally {
+    await page.close();
+  }
 }
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function clickZwArm(page, selector, label = selector) {
+  await page.click(selector);
+  await page.waitFor((sel) => Boolean(document.querySelector(sel)?.classList.contains('is-armed')), {
+    args: [selector],
+    message: `${label} armed`,
+  });
+  await sleep(300);
+  await page.click(selector);
+}
 
 test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', async (t) => {
   const browserExe = resolveChromiumExecutable();
@@ -62,7 +65,12 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
     return;
   }
 
-  const savedEnv = createSavedEnv();
+  const envGuard = createEnvGuard([
+    'ANTIGRAVITY_LS_ADDRESS',
+    'ANTIGRAVITY_CSRF_TOKEN',
+    'ANTIGRAVITY_SIDECAR_WEB_PORT',
+    'ANTIGRAVITY_SIDECAR_UI_TOKEN',
+  ]);
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zw-browser-ui-'));
   const token = 'zw-browser-secret';
   process.env.ANTIGRAVITY_LS_ADDRESS = '127.0.0.1:1';
@@ -162,315 +170,245 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
   });
 
   const server = await sidecar.app.run();
-  const port = server.address().port;
-  const baseUrl = `http://127.0.0.1:${port}/?token=${encodeURIComponent(token)}`;
+  const baseUrl = `http://127.0.0.1:${server.address().port}/?token=${encodeURIComponent(token)}`;
+  const browser = await launchBrowser({ executablePath: browserExe, viewport: { width: 420, height: 800 } });
 
-  let browser;
-  let page;
   try {
-    browser = await launchBrowser({ executablePath: browserExe, viewport: { width: 420, height: 800 } });
-    page = await browser.newPage();
+    await t.test('empty state, theme & POST auth, range controls & invalid prefix toast', async () => {
+      await withPage(browser, 'zw-browser-ui-range', async (page) => {
+        await page.goto(baseUrl);
+        await page.waitForText('#summary-badge', 'Ready');
+        assert.equal(await page.isVisible('#empty-state'), true);
+        assert.equal(await page.isVisible('#device-list'), false);
+        assert.equal(await page.isVisible('#sort-bar'), false);
+        await page.assertNoHorizontalOverflow();
+        await page.assertThemeAndApiContract({ token, darkBg: '#1a1a1a', darkFg: '#e6e6e6', lightBg: '#ffffff', lightFg: '#222222' });
 
-    await runWithFailureArtifacts(page, 'zw-browser-ui', async () => {
-      // 1. Empty state load, theme sync, zero overflow, POST-only tokenized /api/*
-      await page.goto(baseUrl);
-      await page.waitFor(() => document.getElementById('summary-badge')?.textContent?.trim() === 'Ready', {
-        message: 'initial Ready badge',
+        await page.paste('#range-prefix', '192.168.42.10-20');
+        assert.equal(await page.getValue('#range-prefix'), '192.168.42');
+        assert.equal(await page.getValue('#range-start'), '10');
+        assert.equal(await page.getValue('#range-end'), '20');
+        assert.equal(await page.isVisible('#range-reset'), true);
+
+        await page.wheel('#range-start', -120);
+        assert.equal(await page.getValue('#range-start'), '11');
+        await page.wheel('#range-start', -120, { shift: true });
+        assert.equal(await page.getValue('#range-start'), '21');
+        await page.wheel('#range-end', 120);
+        assert.equal(await page.getValue('#range-end'), '19');
+        await page.wheel('#range-end', 120, { shift: true });
+        assert.equal(await page.getValue('#range-end'), '9');
+
+        await page.click('#range-reset');
+        assert.equal(await page.getValue('#range-start'), '1');
+        assert.equal(await page.getValue('#range-end'), '254');
+        assert.equal(await page.isVisible('#range-reset'), false);
+        await page.assertClean();
+
+        page.allowHttpStatus('/api/scan', 400);
+        await page.fill('#range-prefix', '999.999.1');
+        await page.click('#scan-btn');
+        await page.waitForSelector('#toast', { visible: true, timeoutMs: 4000 });
+        assert.match(await page.getText('#toast'), /Invalid IPv4/i);
+        assert.ok(page.networkRequests.some((r) => new URL(r.url).pathname === '/api/scan' && r.status === 400), 'Expected 400 response for invalid subnet prefix');
+        await page.assertClean();
       });
-      assert.equal(await page.isVisible('#empty-state'), true);
-      assert.equal(await page.isVisible('#device-list'), false);
-      assert.equal(await page.isVisible('#sort-bar'), false);
-      await page.assertNoHorizontalOverflow();
+    });
 
-      await page.dispatchHostMessage({
-        type: 'theme-change',
-        payload: { cssVariables: { '--background': '#1a1a1a', '--foreground': '#e6e6e6' } },
-      });
-      await page.waitFor(() => document.documentElement.dataset.theme === 'dark', { message: 'dark theme sync' });
-      await page.dispatchHostMessage({
-        type: 'theme-change',
-        payload: { cssVariables: { '--background': '#ffffff', '--foreground': '#222222' } },
-      });
-      await page.waitFor(() => document.documentElement.dataset.theme === 'light', { message: 'light theme sync' });
+    await t.test('live scan, cascading sort bar, reload persistence & offline card guards', async () => {
+      await withPage(browser, 'zw-browser-ui-scan-sort', async (page) => {
+        await page.goto(baseUrl);
+        await page.waitForText('#summary-badge', 'Ready');
+        await page.fill('#range-prefix', '192.168.1');
+        await page.fill('#range-start', '1');
+        await page.fill('#range-end', '254');
 
-      const apiReqs = page.networkRequests.filter((r) => new URL(r.url).pathname.startsWith('/api/'));
-      assert.ok(apiReqs.length >= 1, 'Expected at least one /api/state request');
-      assert.ok(
-        apiReqs.every((r) => r.method === 'POST'),
-        `All /api/* requests must use POST, got: ${apiReqs.map((r) => `${r.method} ${r.url}`).join(', ')}`,
-      );
-      assert.ok(
-        apiReqs.every((r) => {
-          const headers = Object.fromEntries(
-            Object.entries(r.requestHeaders || {}).map(([k, v]) => [k.toLowerCase(), v]),
-          );
-          return headers['x-sidecar-token'] === token;
-        }),
-        'All /api/* requests must carry X-Sidecar-Token',
-      );
+        await page.click('#scan-btn');
+        await page.waitFor(() => document.querySelectorAll('.device-card').length === 2, { message: 'two discovered device cards' });
+        await page.waitForText('#summary-badge', /2 online/);
+        assert.equal(await page.isVisible('#empty-state'), false);
+        assert.equal(await page.isVisible('#sort-bar'), true);
+        assert.match(await page.getText('#last-scan'), /Last scan/i);
+        await page.assertNoHorizontalOverflow();
 
-      // 2. Range controls: paste, wheel, reset All, and invalid prefix toast
-      await page.paste('#range-prefix', '192.168.42.10-20');
-      assert.equal(await page.getValue('#range-prefix'), '192.168.42');
-      assert.equal(await page.getValue('#range-start'), '10');
-      assert.equal(await page.getValue('#range-end'), '20');
-      assert.equal(await page.isVisible('#range-reset'), true);
+        const orderInitial = await page.evaluate(() => Array.from(document.querySelectorAll('.device-card')).map((el) => el.dataset.ip));
+        assert.deepEqual(orderInitial, ['192.168.1.10', '192.168.1.20']);
 
-      await page.wheel('#range-start', -120);
-      assert.equal(await page.getValue('#range-start'), '11');
-      await page.wheel('#range-start', -120, { shift: true });
-      assert.equal(await page.getValue('#range-start'), '21');
-      await page.wheel('#range-end', 120);
-      assert.equal(await page.getValue('#range-end'), '19');
-      await page.wheel('#range-end', 120, { shift: true });
-      assert.equal(await page.getValue('#range-end'), '9');
+        await page.click('button[data-sort-action="dir"][data-idx="0"]');
+        await page.waitFor(() => Array.from(document.querySelectorAll('.device-card'))[0]?.dataset.ip === '192.168.1.20', {
+          message: 'IP desc order',
+        });
 
-      await page.click('#range-reset');
-      assert.equal(await page.getValue('#range-start'), '1');
-      assert.equal(await page.getValue('#range-end'), '254');
-      assert.equal(await page.isVisible('#range-reset'), false);
+        await page.reload();
+        await page.waitFor(() => {
+          const ips = Array.from(document.querySelectorAll('.device-card')).map((el) => el.dataset.ip);
+          return ips.length === 2 && ips[0] === '192.168.1.20';
+        }, { message: 'persisted sort order after reload' });
 
-      // Restore 192.168.1 prefix, test invalid prefix toast
-      await page.assertClean();
-      await page.fill('#range-prefix', '999.999.1');
-      await page.click('#scan-btn');
-      await page.waitForSelector('#toast', { visible: true, timeoutMs: 4000 });
-      assert.match(await page.getText('#toast'), /Invalid IPv4/i);
-      const badScanReq = page.networkRequests.find((r) => new URL(r.url).pathname === '/api/scan' && r.status === 400);
-      assert.ok(badScanReq, 'Expected 400 response for invalid subnet prefix');
-      page.resetDiagnostics();
+        // Multi-rule cascading sort bar: add, duplicate-key swap, remove
+        await page.click('button[data-sort-action="add"]');
+        await page.waitFor(() => Boolean(document.querySelector('select[data-sort-action="key"][data-idx="1"]')), {
+          message: 'secondary sort rule select rendered',
+        });
+        const key0Before = await page.getValue('select[data-sort-action="key"][data-idx="0"]');
+        const key1Before = await page.getValue('select[data-sort-action="key"][data-idx="1"]');
+        assert.notEqual(key0Before, key1Before);
+        await page.setSelectValue('select[data-sort-action="key"][data-idx="0"]', key1Before);
+        await waitUntil(async () => (await page.getValue('select[data-sort-action="key"][data-idx="1"]')) === key0Before, {
+          timeoutMs: 3000,
+          pollMs: 50,
+          message: 'duplicate sort key swapped into secondary rule',
+        });
+        await page.click('button[data-sort-action="remove"][data-idx="1"]');
+        await page.waitFor(() => !document.querySelector('select[data-sort-action="key"][data-idx="1"]'), {
+          message: 'secondary sort rule removed',
+        });
 
-      await page.fill('#range-prefix', '192.168.1');
-      await page.fill('#range-start', '1');
-      await page.fill('#range-end', '254');
-
-      // 3. Live scan + device card rendering via long-poll
-      await page.click('#scan-btn');
-      await page.waitFor(
-        () => document.querySelectorAll('.device-card').length === 2,
-        { message: 'two discovered device cards' },
-      );
-      await page.waitFor(
-        () => (document.getElementById('summary-badge')?.textContent || '').includes('2 online'),
-        { message: '2 online summary badge' },
-      );
-      assert.equal(await page.isVisible('#empty-state'), false);
-      assert.equal(await page.isVisible('#sort-bar'), true);
-      assert.match(await page.getText('#last-scan'), /Last scan/i);
-      await page.assertNoHorizontalOverflow();
-
-      // Default sort: IP asc -> .10 before .20
-      const orderInitial = await page.evaluate(() =>
-        Array.from(document.querySelectorAll('.device-card')).map((el) => el.dataset.ip),
-      );
-      assert.deepEqual(orderInitial, ['192.168.1.10', '192.168.1.20']);
-
-      // 4. Sort bar flip dir & persistence across reload
-      await page.click('button[data-sort-action="dir"][data-idx="0"]');
-      await page.waitFor(() => {
-        const ips = Array.from(document.querySelectorAll('.device-card')).map((el) => el.dataset.ip);
-        return ips[0] === '192.168.1.20';
-      }, { message: 'IP desc order' });
-
-      await page.reload();
-      await page.waitFor(() => {
-        const ips = Array.from(document.querySelectorAll('.device-card')).map((el) => el.dataset.ip);
-        return ips.length === 2 && ips[0] === '192.168.1.20';
-      }, { message: 'persisted sort order after reload' });
-
-      // Multi-rule cascading sort bar: add, duplicate-key swap, remove
-      // .sort-key-select is an opacity:0 native <select> overlay.
-      await page.click('button[data-sort-action="add"]');
-      await page.waitFor(
-        () => Boolean(document.querySelector('select[data-sort-action="key"][data-idx="1"]')),
-        { message: 'secondary sort rule select rendered' },
-      );
-      const key0Before = await page.getValue('select[data-sort-action="key"][data-idx="0"]');
-      const key1Before = await page.getValue('select[data-sort-action="key"][data-idx="1"]');
-      assert.notEqual(key0Before, key1Before);
-      await page.evaluate((val) => {
-        const sel = document.querySelector('select[data-sort-action="key"][data-idx="0"]');
-        sel.value = val;
-        sel.dispatchEvent(new Event('input', { bubbles: true }));
-        sel.dispatchEvent(new Event('change', { bubbles: true }));
-      }, key1Before);
-      let swapped = false;
-      for (let i = 0; i < 60; i += 1) {
-        if ((await page.getValue('select[data-sort-action="key"][data-idx="1"]')) === key0Before) {
-          swapped = true;
-          break;
+        // Offline device disables edit-loc, open-config, and reboot
+        devicesFixture[0].online = false;
+        devicesFixture[0].status = 'offline';
+        try {
+          await page.evaluate(async () => {
+            await window.sidecar.fetch('/api/refresh', {
+              method: 'POST',
+              body: JSON.stringify({ ip: '192.168.1.20' }),
+            });
+          });
+          await page.waitFor(() => document.querySelector('.device-card[data-ip="192.168.1.20"]')?.classList.contains('is-offline'), {
+            message: 'device card transitioned to offline',
+          });
+          assert.equal(await page.isDisabled('.device-card[data-ip="192.168.1.20"] [data-action="edit-loc"]'), true);
+          assert.equal(await page.isDisabled('.device-card[data-ip="192.168.1.20"] [data-action="open-config"]'), true);
+          assert.equal(await page.isDisabled('.device-card[data-ip="192.168.1.20"] [data-action="reboot"]'), true);
+        } finally {
+          devicesFixture[0].online = true;
+          devicesFixture[0].status = 'online';
         }
-        await sleep(50);
-      }
-      assert.equal(swapped, true, 'duplicate sort key swapped into secondary rule');
-      await page.click('button[data-sort-action="remove"][data-idx="1"]');
-      await page.waitFor(
-        () => !document.querySelector('select[data-sort-action="key"][data-idx="1"]'),
-        { message: 'secondary sort rule removed' },
-      );
-
-      // 5. Device card workflows: nickname edit, location edit, Open UI, Two-Click Arm Reboot
-      await page.click('.device-card[data-ip="192.168.1.10"] [data-action="edit-nick"]');
-      await page.fill('.device-card[data-ip="192.168.1.10"] .nick-input', 'Bench Sensor');
-      await page.press('Enter');
-      await page.waitFor(
-        () => (document.querySelector('.device-card[data-ip="192.168.1.10"] .nick-primary')?.textContent || '').includes('Bench Sensor'),
-        { message: 'nickname updated' },
-      );
-
-      await page.click('.device-card[data-ip="192.168.1.10"] [data-action="edit-loc"]');
-      await page.fill('.device-card[data-ip="192.168.1.10"] .loc-input', 'Attic');
-      await page.press('Enter');
-      await page.waitFor(
-        () => (document.querySelector('.device-card[data-ip="192.168.1.10"] .loc-text')?.textContent || '').includes('Attic'),
-        { message: 'location updated' },
-      );
-      assert.deepEqual(locationCalls[0], { ip: '192.168.1.10', location: 'Attic' });
-
-      // Open UI (top-level uses window.open; verify exact URL + also verify POST /api/open contract)
-      await page.evaluate(() => {
-        window.__openedUrls = [];
-        window.open = (url) => { window.__openedUrls.push(String(url)); return null; };
+        await page.assertClean();
       });
-      await page.click('.device-card[data-ip="192.168.1.10"] [data-action="open-config"]');
-      const opened = await page.evaluate(() => window.__openedUrls);
-      assert.deepEqual(opened, ['http://192.168.1.10/config/']);
-      const openApiStatus = await page.evaluate(async () => {
-        const res = await window.sidecar.fetch('/api/open', {
-          method: 'POST',
-          body: JSON.stringify({ ip: '192.168.1.10', path: '/config/' }),
+    });
+
+    await t.test('device card edits, Escape/blur race guard, UTF-8 validation, Open UI & Reboot', async () => {
+      await withPage(browser, 'zw-browser-ui-card-actions', async (page) => {
+        await page.goto(baseUrl);
+        await page.waitFor(() => document.querySelectorAll('.device-card').length === 2, { message: 'device cards loaded' });
+
+        const card10 = '.device-card[data-ip="192.168.1.10"]';
+        await page.click(`${card10} [data-action="edit-nick"]`);
+        await page.fill(`${card10} .nick-input`, 'Bench Sensor');
+        await page.press('Enter');
+        await page.waitForText(`${card10} .nick-primary`, /Bench Sensor/);
+
+        await page.click(`${card10} [data-action="edit-loc"]`);
+        await page.fill(`${card10} .loc-input`, 'Attic');
+        await page.press('Enter');
+        await page.waitForText(`${card10} .loc-text`, /Attic/);
+        assert.deepEqual(locationCalls[0], { ip: '192.168.1.10', location: 'Attic' });
+
+        await page.evaluate(() => {
+          window.__openedUrls = [];
+          window.open = (url) => { window.__openedUrls.push(String(url)); return null; };
         });
-        return res.status;
-      });
-      assert.equal(openApiStatus, 200);
-      assert.deepEqual(openCalls[0], { ip: '192.168.1.10', subPath: '/config/' });
-
-      // Two-Click Arm Reboot
-      const rebBtnSel = '.device-card[data-ip="192.168.1.10"] [data-action="reboot"]';
-      await page.click(rebBtnSel);
-      await page.waitFor(
-        () => document.querySelector('.device-card[data-ip="192.168.1.10"] [data-action="reboot"]')?.classList.contains('is-armed'),
-        { message: 'reboot button armed' },
-      );
-      assert.match(await page.getText('.device-card[data-ip="192.168.1.10"] .reboot-btn-label'), /Confirm/);
-      await sleep(300); // pass 250ms TwoClickArmController guardMs
-      await page.click(rebBtnSel);
-      await page.waitFor(
-        () => (document.querySelector('.device-card[data-ip="192.168.1.10"] .status-state')?.textContent || '').includes('Rebooting'),
-        { message: 'device enters rebooting state' },
-      );
-      assert.deepEqual(rebootExecuteCalls[0], { ip: '192.168.1.10', bootSerial: 'AAAA1111' });
-
-      releaseReboot?.();
-      await page.waitFor(
-        () => document.querySelector('.device-card[data-ip="192.168.1.10"] .status-link')?.classList.contains('status-online'),
-        { message: 'device returns online after reboot' },
-      );
-
-      await page.click('.device-card[data-ip="192.168.1.10"] [data-action="edit-nick"]');
-      await page.fill('.device-card[data-ip="192.168.1.10"] .nick-input', 'Discarded Name');
-      await page.press('Escape');
-      await page.waitFor(
-        () => !document.querySelector('.device-card[data-ip="192.168.1.10"] .nick-input'),
-        { message: 'nickname edit cancelled on Escape' },
-      );
-      assert.equal(
-        (await page.getText('.device-card[data-ip="192.168.1.10"] .nick-primary')).includes('Bench Sensor'),
-        true,
-      );
-
-      // Blur commit saves nickname (click a focusable element outside the card so focusout fires)
-      await page.click('.device-card[data-ip="192.168.1.10"] [data-action="edit-nick"]');
-      await page.fill('.device-card[data-ip="192.168.1.10"] .nick-input', 'Blur Saved');
-      await page.click('#range-prefix');
-      await page.waitFor(
-        () => (document.querySelector('.device-card[data-ip="192.168.1.10"] .nick-primary')?.textContent || '').includes('Blur Saved'),
-        { message: 'nickname saved on blur' },
-      );
-
-      // Invalid location (>64 UTF-8 bytes) -> .is-invalid + card error banner -> Escape + dismiss
-      await page.click('.device-card[data-ip="192.168.1.10"] [data-action="edit-loc"]');
-      await page.fill('.device-card[data-ip="192.168.1.10"] .loc-input', 'é'.repeat(40));
-      await page.press('Enter');
-      await page.waitForSelector('.device-card[data-ip="192.168.1.10"] .loc-input.is-invalid', { visible: true });
-      await page.waitForSelector('.device-card[data-ip="192.168.1.10"] .card-error', { visible: true });
-      assert.match(await page.getText('.device-card[data-ip="192.168.1.10"] .card-error-text'), /64 UTF-8 bytes/i);
-      await page.press('Escape');
-      await page.click('.device-card[data-ip="192.168.1.10"] [data-action="dismiss-card-error"]');
-      await page.waitFor(
-        () => !document.querySelector('.device-card[data-ip="192.168.1.10"] .card-error'),
-        { message: 'location validation card error dismissed' },
-      );
-
-      // Backend reboot prepare error -> card error banner -> dismiss
-      await page.assertClean();
-      failNextRebootPrepare = true;
-      await page.click('.device-card[data-ip="192.168.1.10"] [data-action="reboot"]');
-      await page.waitForSelector('.device-card[data-ip="192.168.1.10"] .card-error', { visible: true });
-      assert.match(await page.getText('.device-card[data-ip="192.168.1.10"] .card-error-text'), /Device busy/i);
-      page.resetDiagnostics();
-      await page.click('.device-card[data-ip="192.168.1.10"] [data-action="dismiss-card-error"]');
-      await page.waitFor(
-        () => !document.querySelector('.device-card[data-ip="192.168.1.10"] .card-error'),
-        { message: 'reboot error card banner dismissed' },
-      );
-
-      // Offline device disables edit-loc, open-config, and reboot
-      devicesFixture[0].online = false;
-      devicesFixture[0].status = 'offline';
-      await page.evaluate(async () => {
-        await window.sidecar.fetch('/api/refresh', {
-          method: 'POST',
-          body: JSON.stringify({ ip: '192.168.1.20' }),
+        await page.click(`${card10} [data-action="open-config"]`);
+        assert.deepEqual(await page.evaluate(() => window.__openedUrls), ['http://192.168.1.10/config/']);
+        const openApiStatus = await page.evaluate(async () => {
+          const res = await window.sidecar.fetch('/api/open', {
+            method: 'POST',
+            body: JSON.stringify({ ip: '192.168.1.10', path: '/config/' }),
+          });
+          return res.status;
         });
-      });
-      await page.waitFor(
-        () => document.querySelector('.device-card[data-ip="192.168.1.20"]')?.classList.contains('is-offline'),
-        { message: 'device card transitioned to offline' },
-      );
-      assert.equal(
-        await page.evaluate(() => document.querySelector('.device-card[data-ip="192.168.1.20"] [data-action="edit-loc"]')?.disabled),
-        true,
-      );
-      assert.equal(
-        await page.evaluate(() => document.querySelector('.device-card[data-ip="192.168.1.20"] [data-action="open-config"]')?.disabled),
-        true,
-      );
-      assert.equal(
-        await page.evaluate(() => document.querySelector('.device-card[data-ip="192.168.1.20"] [data-action="reboot"]')?.disabled),
-        true,
-      );
+        assert.equal(openApiStatus, 200);
+        assert.deepEqual(openCalls[0], { ip: '192.168.1.10', subPath: '/config/' });
 
-      // Restore device .20 online before slow scan test
-      devicesFixture[0].online = true;
-      devicesFixture[0].status = 'online';
+        // Two-Click Arm Reboot
+        await page.click(`${card10} [data-action="reboot"]`);
+        await page.waitFor((sel) => document.querySelector(sel)?.classList.contains('is-armed'), {
+          args: [`${card10} [data-action="reboot"]`],
+          message: 'reboot button armed',
+        });
+        assert.match(await page.getText(`${card10} .reboot-btn-label`), /Confirm/);
+        await sleep(300);
+        await page.click(`${card10} [data-action="reboot"]`);
+        await page.waitForText(`${card10} .status-state`, /Rebooting/);
+        assert.deepEqual(rebootExecuteCalls[0], { ip: '192.168.1.10', bootSerial: 'AAAA1111' });
 
-      // 6. Slow scan + backend cancel returns UI to idle
-      scanMode = 'slow';
-      await page.click('#scan-btn'); // Arms Refresh -> Re-scan
-      await page.waitFor(() => document.getElementById('scan-btn')?.classList.contains('is-armed'), {
-        message: 'scan button armed for re-scan',
-      });
-      await sleep(300);
-      await page.click('#scan-btn');
-      await page.waitFor(() => (document.getElementById('summary-badge')?.textContent || '').includes('Scanning'), {
-        message: 'slow scan active',
-      });
-      sidecar.cancelActiveScan();
-      releaseSlowScan?.();
-      await page.waitFor(() => !(document.getElementById('summary-badge')?.textContent || '').includes('Scanning'), {
-        message: 'UI returns to idle after cancel',
-      });
+        releaseReboot?.();
+        await page.waitFor(() => document.querySelector('.device-card[data-ip="192.168.1.10"] .status-link')?.classList.contains('status-online'), {
+          message: 'device returns online after reboot',
+        });
 
-      await page.assertClean();
+        // Escape cancels nickname edit without stale focusout overwrite
+        await page.click(`${card10} [data-action="edit-nick"]`);
+        await page.fill(`${card10} .nick-input`, 'Discarded Name');
+        await page.press('Escape');
+        await page.waitFor(() => !document.querySelector('.device-card[data-ip="192.168.1.10"] .nick-input'), {
+          message: 'nickname edit cancelled on Escape',
+        });
+        assert.equal((await page.getText(`${card10} .nick-primary`)).includes('Bench Sensor'), true);
+
+        await page.click(`${card10} [data-action="edit-nick"]`);
+        await page.fill(`${card10} .nick-input`, 'Blur Saved');
+        await page.click('#range-prefix');
+        await page.waitForText(`${card10} .nick-primary`, /Blur Saved/);
+
+        // Invalid location (>64 UTF-8 bytes)
+        await page.click(`${card10} [data-action="edit-loc"]`);
+        await page.fill(`${card10} .loc-input`, 'é'.repeat(40));
+        await page.press('Enter');
+        await page.waitForSelector(`${card10} .loc-input.is-invalid`, { visible: true });
+        await page.waitForSelector(`${card10} .card-error`, { visible: true });
+        assert.match(await page.getText(`${card10} .card-error-text`), /64 UTF-8 bytes/i);
+        await page.press('Escape');
+        await page.click(`${card10} [data-action="dismiss-card-error"]`);
+        await page.waitFor(() => !document.querySelector('.device-card[data-ip="192.168.1.10"] .card-error'), {
+          message: 'location validation card error dismissed',
+        });
+        await page.assertClean();
+
+        // Backend reboot prepare error
+        page.allowHttpStatus('/api/reboot/prepare', 500);
+        page.allowHttpStatus('/api/reboot/prepare', 502);
+        failNextRebootPrepare = true;
+        await page.click(`${card10} [data-action="reboot"]`);
+        await page.waitForSelector(`${card10} .card-error`, { visible: true });
+        assert.match(await page.getText(`${card10} .card-error-text`), /Device busy/i);
+        await page.click(`${card10} [data-action="dismiss-card-error"]`);
+        await page.waitFor(() => !document.querySelector('.device-card[data-ip="192.168.1.10"] .card-error'), {
+          message: 'reboot error card banner dismissed',
+        });
+        await page.assertClean();
+      });
+    });
+
+    await t.test('slow scan cancel returns UI to idle', async () => {
+      await withPage(browser, 'zw-browser-ui-slow-scan', async (page) => {
+        await page.goto(baseUrl);
+        await page.waitFor(() => document.querySelectorAll('.device-card').length === 2, { message: 'device cards loaded' });
+        await page.waitFor(() => !document.getElementById('scan-btn')?.disabled, {
+          message: 'scan button enabled after initial refresh',
+        });
+        scanMode = 'slow';
+        try {
+          await clickZwArm(page, '#scan-btn', 'scan button');
+          await page.waitForText('#summary-badge', /Scanning/);
+          sidecar.cancelActiveScan();
+          releaseSlowScan?.();
+          await page.waitFor(() => !(document.getElementById('summary-badge')?.textContent || '').includes('Scanning'), {
+            message: 'UI returns to idle after cancel',
+          });
+          await page.assertClean();
+        } finally {
+          scanMode = 'normal';
+        }
+      });
     });
   } finally {
     releaseReboot?.();
     releaseSlowScan?.();
-    if (page) await page.close();
-    if (browser) await browser.close();
+    await browser.close();
     await sidecar.stop('test');
     fs.rmSync(dataDir, { recursive: true, force: true });
-    savedEnv.restore();
+    envGuard.restore();
   }
 });
