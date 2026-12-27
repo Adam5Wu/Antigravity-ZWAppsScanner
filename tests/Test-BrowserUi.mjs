@@ -74,6 +74,7 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
   const locationCalls = [];
   const rebootExecuteCalls = [];
   let scanMode = 'normal';
+  let failNextRebootPrepare = false;
   let releaseReboot = null;
   let releaseSlowScan = null;
 
@@ -136,6 +137,10 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
         return { ok: true, device: dev ? { ...dev } : null };
       },
       prepareReboot: async (ip) => {
+        if (failNextRebootPrepare) {
+          failNextRebootPrepare = false;
+          throw new Error('Device busy');
+        }
         const dev = devicesFixture.find((d) => d.ip === ip);
         return dev?.bootSerial || 'DEADBEEF';
       },
@@ -213,8 +218,12 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
 
       await page.wheel('#range-start', -120);
       assert.equal(await page.getValue('#range-start'), '11');
+      await page.wheel('#range-start', -120, { shift: true });
+      assert.equal(await page.getValue('#range-start'), '21');
       await page.wheel('#range-end', 120);
       assert.equal(await page.getValue('#range-end'), '19');
+      await page.wheel('#range-end', 120, { shift: true });
+      assert.equal(await page.getValue('#range-end'), '9');
 
       await page.click('#range-reset');
       assert.equal(await page.getValue('#range-start'), '1');
@@ -268,6 +277,37 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
         const ips = Array.from(document.querySelectorAll('.device-card')).map((el) => el.dataset.ip);
         return ips.length === 2 && ips[0] === '192.168.1.20';
       }, { message: 'persisted sort order after reload' });
+
+      // Multi-rule cascading sort bar: add, duplicate-key swap, remove
+      // .sort-key-select is an opacity:0 native <select> overlay.
+      await page.click('button[data-sort-action="add"]');
+      await page.waitFor(
+        () => Boolean(document.querySelector('select[data-sort-action="key"][data-idx="1"]')),
+        { message: 'secondary sort rule select rendered' },
+      );
+      const key0Before = await page.getValue('select[data-sort-action="key"][data-idx="0"]');
+      const key1Before = await page.getValue('select[data-sort-action="key"][data-idx="1"]');
+      assert.notEqual(key0Before, key1Before);
+      await page.evaluate((val) => {
+        const sel = document.querySelector('select[data-sort-action="key"][data-idx="0"]');
+        sel.value = val;
+        sel.dispatchEvent(new Event('input', { bubbles: true }));
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      }, key1Before);
+      let swapped = false;
+      for (let i = 0; i < 60; i += 1) {
+        if ((await page.getValue('select[data-sort-action="key"][data-idx="1"]')) === key0Before) {
+          swapped = true;
+          break;
+        }
+        await sleep(50);
+      }
+      assert.equal(swapped, true, 'duplicate sort key swapped into secondary rule');
+      await page.click('button[data-sort-action="remove"][data-idx="1"]');
+      await page.waitFor(
+        () => !document.querySelector('select[data-sort-action="key"][data-idx="1"]'),
+        { message: 'secondary sort rule removed' },
+      );
 
       // 5. Device card workflows: nickname edit, location edit, Open UI, Two-Click Arm Reboot
       await page.click('.device-card[data-ip="192.168.1.10"] [data-action="edit-nick"]');
@@ -326,6 +366,84 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
         () => document.querySelector('.device-card[data-ip="192.168.1.10"] .status-link')?.classList.contains('status-online'),
         { message: 'device returns online after reboot' },
       );
+
+      await page.click('.device-card[data-ip="192.168.1.10"] [data-action="edit-nick"]');
+      await page.fill('.device-card[data-ip="192.168.1.10"] .nick-input', 'Discarded Name');
+      await page.press('Escape');
+      await page.waitFor(
+        () => !document.querySelector('.device-card[data-ip="192.168.1.10"] .nick-input'),
+        { message: 'nickname edit cancelled on Escape' },
+      );
+      assert.equal(
+        (await page.getText('.device-card[data-ip="192.168.1.10"] .nick-primary')).includes('Bench Sensor'),
+        true,
+      );
+
+      // Blur commit saves nickname (click a focusable element outside the card so focusout fires)
+      await page.click('.device-card[data-ip="192.168.1.10"] [data-action="edit-nick"]');
+      await page.fill('.device-card[data-ip="192.168.1.10"] .nick-input', 'Blur Saved');
+      await page.click('#range-prefix');
+      await page.waitFor(
+        () => (document.querySelector('.device-card[data-ip="192.168.1.10"] .nick-primary')?.textContent || '').includes('Blur Saved'),
+        { message: 'nickname saved on blur' },
+      );
+
+      // Invalid location (>64 UTF-8 bytes) -> .is-invalid + card error banner -> Escape + dismiss
+      await page.click('.device-card[data-ip="192.168.1.10"] [data-action="edit-loc"]');
+      await page.fill('.device-card[data-ip="192.168.1.10"] .loc-input', 'é'.repeat(40));
+      await page.press('Enter');
+      await page.waitForSelector('.device-card[data-ip="192.168.1.10"] .loc-input.is-invalid', { visible: true });
+      await page.waitForSelector('.device-card[data-ip="192.168.1.10"] .card-error', { visible: true });
+      assert.match(await page.getText('.device-card[data-ip="192.168.1.10"] .card-error-text'), /64 UTF-8 bytes/i);
+      await page.press('Escape');
+      await page.click('.device-card[data-ip="192.168.1.10"] [data-action="dismiss-card-error"]');
+      await page.waitFor(
+        () => !document.querySelector('.device-card[data-ip="192.168.1.10"] .card-error'),
+        { message: 'location validation card error dismissed' },
+      );
+
+      // Backend reboot prepare error -> card error banner -> dismiss
+      await page.assertClean();
+      failNextRebootPrepare = true;
+      await page.click('.device-card[data-ip="192.168.1.10"] [data-action="reboot"]');
+      await page.waitForSelector('.device-card[data-ip="192.168.1.10"] .card-error', { visible: true });
+      assert.match(await page.getText('.device-card[data-ip="192.168.1.10"] .card-error-text'), /Device busy/i);
+      page.resetDiagnostics();
+      await page.click('.device-card[data-ip="192.168.1.10"] [data-action="dismiss-card-error"]');
+      await page.waitFor(
+        () => !document.querySelector('.device-card[data-ip="192.168.1.10"] .card-error'),
+        { message: 'reboot error card banner dismissed' },
+      );
+
+      // Offline device disables edit-loc, open-config, and reboot
+      devicesFixture[0].online = false;
+      devicesFixture[0].status = 'offline';
+      await page.evaluate(async () => {
+        await window.sidecar.fetch('/api/refresh', {
+          method: 'POST',
+          body: JSON.stringify({ ip: '192.168.1.20' }),
+        });
+      });
+      await page.waitFor(
+        () => document.querySelector('.device-card[data-ip="192.168.1.20"]')?.classList.contains('is-offline'),
+        { message: 'device card transitioned to offline' },
+      );
+      assert.equal(
+        await page.evaluate(() => document.querySelector('.device-card[data-ip="192.168.1.20"] [data-action="edit-loc"]')?.disabled),
+        true,
+      );
+      assert.equal(
+        await page.evaluate(() => document.querySelector('.device-card[data-ip="192.168.1.20"] [data-action="open-config"]')?.disabled),
+        true,
+      );
+      assert.equal(
+        await page.evaluate(() => document.querySelector('.device-card[data-ip="192.168.1.20"] [data-action="reboot"]')?.disabled),
+        true,
+      );
+
+      // Restore device .20 online before slow scan test
+      devicesFixture[0].online = true;
+      devicesFixture[0].status = 'online';
 
       // 6. Slow scan + backend cancel returns UI to idle
       scanMode = 'slow';

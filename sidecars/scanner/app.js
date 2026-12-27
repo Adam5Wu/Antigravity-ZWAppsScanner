@@ -32,6 +32,7 @@ const ui = {
   editingLocationIp: null,
   editingLocationDraft: '',
   savingLocationIp: null,
+  editSeq: 0,
   scanArmed: null,
   rebootUi: null,
   cardErrors: {},
@@ -302,6 +303,7 @@ window.addEventListener('keydown', (e) => {
 
 // ---------- Local Nickname & On-Device Location Editing ----------
 function beginEditNickname(ip, currentNickname) {
+  ui.editSeq += 1;
   ui.editingLocationIp = null;
   ui.editingIp = ip;
   ui.editingDraft = currentNickname || '';
@@ -315,6 +317,7 @@ function beginEditNickname(ip, currentNickname) {
 
 async function commitNickname(ip, rawValue) {
   if (ui.editingIp !== ip) return;
+  ui.editSeq += 1;
   ui.editingIp = null;
   const nickname = String(rawValue ?? '').trim();
   const current = (ui.snap?.devices || []).find((d) => d.ip === ip)?.nickname || '';
@@ -332,12 +335,14 @@ async function commitNickname(ip, rawValue) {
 }
 
 function cancelEditNickname() {
+  ui.editSeq += 1;
   ui.editingIp = null;
   renderDevices(ui, $);
 }
 
 function beginEditLocation(dev) {
   if (!dev || !dev.online || ui.savingLocationIp === dev.ip) return;
+  ui.editSeq += 1;
   clearCardError(dev.ip);
   ui.editingIp = null;
   ui.editingLocationIp = dev.ip;
@@ -356,6 +361,7 @@ async function commitLocation(ip, rawValue, { fromBlur = false } = {}) {
   const locErr = validateLocation(location);
   if (locErr) {
     if (fromBlur) {
+      ui.editSeq += 1;
       ui.editingLocationIp = null;
     }
     setCardError(ip, locErr);
@@ -371,6 +377,7 @@ async function commitLocation(ip, rawValue, { fromBlur = false } = {}) {
   }
 
   const current = (ui.snap?.devices || []).find((d) => d.ip === ip)?.location || '';
+  ui.editSeq += 1;
   ui.editingLocationIp = null;
   if (location === current) {
     renderDevices(ui, $);
@@ -392,6 +399,7 @@ async function commitLocation(ip, rawValue, { fromBlur = false } = {}) {
 }
 
 function cancelEditLocation() {
+  ui.editSeq += 1;
   ui.editingLocationIp = null;
   renderDevices(ui, $);
 }
@@ -547,14 +555,18 @@ listEl.addEventListener('keydown', (e) => {
 });
 
 listEl.addEventListener('focusout', (e) => {
-  const isNick = e.target.classList.contains('nick-input');
-  const isLoc = e.target.classList.contains('loc-input');
+  const targetEl = e.target;
+  const isNick = targetEl.classList.contains('nick-input');
+  const isLoc = targetEl.classList.contains('loc-input');
   if (!isNick && !isLoc) return;
-  const card = e.target.closest('.device-card');
+  if (!targetEl.isConnected) return;
+  const card = targetEl.closest('.device-card');
   if (!card) return;
   const ip = card.dataset.ip;
-  const val = e.target.value;
+  const val = targetEl.value;
+  const seq = ui.editSeq;
   setTimeout(() => {
+    if (ui.editSeq !== seq || !targetEl.isConnected) return;
     if (isNick && ui.editingIp === ip) {
       void commitNickname(ip, val);
     } else if (isLoc && ui.editingLocationIp === ip) {
