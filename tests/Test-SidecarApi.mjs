@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import vm from 'node:vm';
 
 import { createEnvGuard } from '../shared/test/headlessBrowser.mjs';
 import { registerOrderedTests } from '../shared/test/orderGuard.mjs';
@@ -132,22 +133,36 @@ const apiTestCases = [
           assert.equal(r.status, 405, `Expected 405 on GET ${apiPath}`);
         }
 
-        // 3. Zero JSON data GET routes (all GET routes are strictly HTML/CSS/JS)
-        for (const [staticPath, expectedPrefix] of [
-          ['/', 'text/html'],
-          ['/styles.css', 'text/css'],
-          ['/app.js', 'application/javascript'],
-          ['/ui/api.js', 'application/javascript'],
-          ['/ui/sort.js', 'application/javascript'],
-          ['/ui/render.js', 'application/javascript'],
-          ['/ui/armControls.js', 'application/javascript'],
-          ['/shared/ui/twoClickArm.js', 'application/javascript'],
-          ['/shared/ui/sidecarClient.js', 'application/javascript'],
-          ['/shared/ui/themeSync.js', 'application/javascript'],
+        // 3. Zero JSON data GET routes (all GET routes are strictly HTML/CSS/classic JS bundle)
+        const htmlRes = await fetch(`${baseUrl}/`);
+        assert.equal(htmlRes.status, 200, 'Expected 200 on GET /');
+        assert.ok(htmlRes.headers.get('content-type')?.startsWith('text/html'), 'Unexpected content-type for /');
+        const htmlBody = await htmlRes.text();
+        assert.match(htmlBody, /<script\b[^>]*\bsrc="\/app\.js\?v=[0-9a-f]{12}"/i, 'GET / should reference versioned classic /app.js');
+        assert.doesNotMatch(htmlBody, /\btype=["']?module\b/i, 'GET / must not contain type="module"');
+
+        const cssRes = await fetch(`${baseUrl}/styles.css`);
+        assert.equal(cssRes.status, 200, 'Expected 200 on GET /styles.css');
+        assert.ok(cssRes.headers.get('content-type')?.startsWith('text/css'), 'Unexpected content-type for /styles.css');
+
+        const appRes = await fetch(`${baseUrl}/app.js`);
+        assert.equal(appRes.status, 200, 'Expected 200 on GET /app.js');
+        assert.ok(appRes.headers.get('content-type')?.startsWith('application/javascript'), 'Unexpected content-type for /app.js');
+        assert.equal(appRes.headers.get('cache-control'), 'no-store', 'Expected Cache-Control: no-store on GET /app.js');
+        const appBody = await appRes.text();
+        assert.doesNotThrow(() => new vm.Script(appBody), 'GET /app.js must compile as classic script');
+
+        for (const removedRoute of [
+          '/ui/api.js',
+          '/ui/sort.js',
+          '/ui/render.js',
+          '/ui/armControls.js',
+          '/shared/ui/twoClickArm.js',
+          '/shared/ui/sidecarClient.js',
+          '/shared/ui/themeSync.js',
         ]) {
-          const r = await fetch(`${baseUrl}${staticPath}`);
-          assert.equal(r.status, 200, `Expected 200 on GET ${staticPath}`);
-          assert.ok(r.headers.get('content-type')?.startsWith(expectedPrefix), `Unexpected content-type for ${staticPath}`);
+          const r = await fetch(`${baseUrl}${removedRoute}`);
+          assert.equal(r.status, 404, `Expected 404 on removed ESM route GET ${removedRoute}`);
         }
 
         // 4. Initial POST /api/state returns revision (not etag)

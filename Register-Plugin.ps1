@@ -94,6 +94,7 @@ if (-not $LinkSource) {
         'sidecars\scanner\app.js',
         'shared\js\sidecarBootstrap.mjs',
         'shared\js\dataDir.mjs',
+        'shared\js\classicUiBundle.mjs',
         'shared\ui\twoClickArm.js',
         'shared\ui\sidecarClient.js',
         'shared\ui\themeSync.js'

@@ -5,6 +5,7 @@
 
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { createClassicUiBundleServer } from '../../shared/js/classicUiBundle.mjs';
 import { jsonError } from '../../shared/js/sidecarBootstrap.mjs';
 import {
   isValidIpv4,
@@ -143,17 +144,9 @@ export function validateOpenPath(rawPath) {
   return { ok: true, path: trimmed };
 }
 
-export function createStaticAssetMap({ scannerDir, sharedDir }) {
+export function createStaticAssetMap({ scannerDir, sharedDir: _sharedDir }) {
   return {
     '/styles.css': [join(scannerDir, 'styles.css'), 'text/css; charset=utf-8'],
-    '/app.js': [join(scannerDir, 'app.js'), 'application/javascript; charset=utf-8'],
-    '/ui/api.js': [join(scannerDir, 'ui', 'api.js'), 'application/javascript; charset=utf-8'],
-    '/ui/sort.js': [join(scannerDir, 'ui', 'sort.js'), 'application/javascript; charset=utf-8'],
-    '/ui/render.js': [join(scannerDir, 'ui', 'render.js'), 'application/javascript; charset=utf-8'],
-    '/ui/armControls.js': [join(scannerDir, 'ui', 'armControls.js'), 'application/javascript; charset=utf-8'],
-    '/shared/ui/twoClickArm.js': [join(sharedDir, 'ui', 'twoClickArm.js'), 'application/javascript; charset=utf-8'],
-    '/shared/ui/sidecarClient.js': [join(sharedDir, 'ui', 'sidecarClient.js'), 'application/javascript; charset=utf-8'],
-    '/shared/ui/themeSync.js': [join(sharedDir, 'ui', 'themeSync.js'), 'application/javascript; charset=utf-8'],
   };
 }
 
@@ -169,13 +162,28 @@ export function registerScannerRoutes(
   }
 ) {
   const staticAssets = createStaticAssetMap({ scannerDir, sharedDir });
+  const bundleServer = createClassicUiBundleServer({
+    entryPath: join(scannerDir, 'app.js'),
+    allowedRoots: [scannerDir, join(sharedDir, 'ui')],
+    watchMtimes: true,
+  });
 
   app.page('/', () => {
     controller.triggerPanelOpenRefresh();
     return readFileSync(join(scannerDir, 'index.html'), 'utf-8')
       .replace('href="/styles.css"', `href="/styles.css?v=${bootAssetVersion}"`)
-      .replace('src="/app.js"', `src="/app.js?v=${bootAssetVersion}"`);
+      .replace('src="/app.js"', `src="/app.js?v=${bundleServer.getVersion()}"`);
   });
+
+  app.api(
+    '/app.js',
+    () =>
+      new ResponseCtor(bundleServer.getBundle().code, {
+        contentType: 'application/javascript; charset=utf-8',
+        headers: { 'Cache-Control': 'no-store' },
+      }),
+    'GET'
+  );
 
   for (const [route, [filePath, contentType]] of Object.entries(staticAssets)) {
     app.api(
