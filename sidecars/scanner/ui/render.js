@@ -113,7 +113,7 @@ export function buildCardHtml(dev, ui) {
   } else if (armedForThis?.phase === 'armed') {
     rebLabel = 'Confirm';
     rebDisabled = false;
-    rebExtraClass = 'is-armed';
+    rebExtraClass = 'armed';
     initialScale = Math.max(0, Math.min(1, (armedForThis.expiresAt - Date.now()) / armedForThis.ttlMs));
   }
 
@@ -237,7 +237,7 @@ export function renderHeader(ui, byId, { applyScanConfigToInputs, onScanArmedCle
     onScanArmedCleared();
     scanBtn.disabled = true;
     scanBtn.classList.add('scanning');
-    scanBtn.classList.remove('is-armed');
+    scanBtn.classList.remove('armed');
     if (countdownBar) countdownBar.style.transform = 'scaleX(0)';
     const pct = activeScan.total > 0 ? Math.round((activeScan.scanned / activeScan.total) * 100) : 0;
     scanLabel.textContent = `${pct}%`;
@@ -246,7 +246,7 @@ export function renderHeader(ui, byId, { applyScanConfigToInputs, onScanArmedCle
   } else if (ui.scanArmed && devices.length > 0) {
     scanBtn.disabled = false;
     scanBtn.classList.remove('scanning');
-    scanBtn.classList.add('is-armed');
+    scanBtn.classList.add('armed');
     scanLabel.textContent = 'Re-scan';
     const ratio = Math.max(0, Math.min(1, (ui.scanArmed.expiresAt - Date.now()) / ui.scanArmed.ttlMs));
     if (countdownBar) countdownBar.style.transform = `scaleX(${ratio.toFixed(4)})`;
@@ -257,7 +257,7 @@ export function renderHeader(ui, byId, { applyScanConfigToInputs, onScanArmedCle
       onScanArmedCleared();
     }
     scanBtn.disabled = false;
-    scanBtn.classList.remove('scanning', 'is-armed');
+    scanBtn.classList.remove('scanning', 'armed');
     if (countdownBar) countdownBar.style.transform = 'scaleX(0)';
     scanLabel.textContent = devices.length > 0 ? 'Refresh' : 'Scan';
     progWrap.classList.remove('is-active');

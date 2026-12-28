@@ -46,16 +46,6 @@ async function withPage(browser, artifactName, fn) {
   }
 }
 
-async function clickZwArm(page, selector, label = selector) {
-  await page.click(selector);
-  await page.waitFor((sel) => Boolean(document.querySelector(sel)?.classList.contains('is-armed')), {
-    args: [selector],
-    message: `${label} armed`,
-  });
-  await sleep(300);
-  await page.click(selector);
-}
-
 function createDevicesFixture() {
   return [
     makeDevice('192.168.1.20', {
@@ -399,7 +389,7 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
 
                   // Two-Click Arm Reboot
                   await page.click(`${card10} [data-action="reboot"]`);
-                  await page.waitFor((sel) => document.querySelector(sel)?.classList.contains('is-armed'), {
+                  await page.waitFor((sel) => document.querySelector(sel)?.classList.contains('armed'), {
                     args: [`${card10} [data-action="reboot"]`],
                     message: 'reboot button armed',
                   });
@@ -473,7 +463,7 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
                   });
                   setScanMode('slow');
                   try {
-                    await clickZwArm(page, '#scan-btn', 'scan button');
+                    await page.clickTwoClickArm('#scan-btn', { guardMs: 300 });
                     await page.waitForText('#summary-badge', /Scanning/);
                     sidecar.cancelActiveScan();
                     releaseSlowScan();

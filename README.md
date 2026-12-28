@@ -6,9 +6,9 @@ Antigravity-ZWAppsScanner provides an Auxiliary Side Pane (**ZW Appliances**), a
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/panel-screenshot-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/panel-screenshot-light.png">
-    <img alt="ZW Appliances Auxiliary Side Pane in Google Antigravity" src="assets/panel-screenshot-dark.png" width="540">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/panel-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/panel-light.png">
+    <img alt="ZW Appliances Auxiliary Side Pane in Google Antigravity" src="assets/panel-dark.png" width="540">
   </picture>
 </p>
 
@@ -72,13 +72,13 @@ node sidecars/scanner/scanner.mjs 192.168.1.32-127
 
 ## Testing
 
-Run the programmatic verification suite (Windows PowerShell 5.1):
+Run the programmatic verification suite (Windows PowerShell 5.1) in parallel mode by default, including headless Chromium UI checks (`BrowserUi`):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\Run-ProgrammaticChecks.ps1
 ```
 
-Supported flags: `-Only <suites>`, `-Sequential` (alias `-Serial`), `-JsonReport <path>`, `-QuietPass`, and `-CiOnly`. See [TESTING_STANDARDS.md](shared/TESTING_STANDARDS.md) for performance budgets and CI checks.
+Worker concurrency defaults to CPU/SMT-aware detection (`-MaxWorkers 0`) and honors explicit `-MaxWorkers N` or `AGY_TEST_MAX_WORKERS`. Supported flags include `-Only`, `-Order` (shuffle, reverse, or canonical), `-OrderSeed`, `-NoRamTemp`, `-JsonReport`, and `-QuietPass`. Reserve `-CiOnly` for GitHub Actions CI (`windows-latest`), and reserve `-Sequential` (alias `-Serial`) strictly for failure triage or reproduction. Sub-suites target 60s in parallel (45s isolated during optimization) within a 180s soft total budget exempted above 85% parallel utilization; see [TESTING_STANDARDS.md](shared/TESTING_STANDARDS.md).
 
 ## Troubleshooting
 
@@ -88,7 +88,7 @@ Supported flags: `-Only <suites>`, `-Sequential` (alias `-Serial`), `-JsonReport
 
 ## Uninstall
 
-Remove the installed plugin directory (`$HOME/.gemini/config/plugins/esp-zw-app-scanner`) and optionally delete persisted sidecar state under `<ANTIGRAVITY_APP_DATA_DIR>/sidecar_data/esp-zw-app-scanner`.
+Remove the installed plugin directory under `$HOME/.gemini/config/plugins/esp-zw-app-scanner` (taking care not to follow any source links when installed with `-LinkSource`) and optionally delete persisted sidecar state under `ANTIGRAVITY_APP_DATA_DIR` (`sidecar_data/esp-zw-app-scanner`).
 
 ## License
 

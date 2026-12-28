@@ -1,27 +1,15 @@
+import { apiPostJson } from '../../../shared/ui/sidecarClient.js';
+
+export { apiFetch } from '../../../shared/ui/sidecarClient.js';
+export { observeThemeScheme, syncThemeScheme } from '../../../shared/ui/themeSync.js';
+
 const UTF8_ENCODER = new globalThis.TextEncoder();
 
-export function apiFetch(path, options = {}) {
-  if (window.sidecar?.fetch) {
-    return window.sidecar.fetch(path, options);
-  }
-  const headers = new Headers(options.headers || {});
-  if (options.body && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
-  }
-  return fetch(path, { ...options, headers });
-}
-
-export async function apiPost(path, payload = {}, { signal } = {}) {
-  const res = await apiFetch(path, {
-    method: 'POST',
-    body: JSON.stringify(payload),
+export function apiPost(path, payload = {}, { signal } = {}) {
+  return apiPostJson(path, payload, {
+    allowMalformedJson: true,
     ...(signal ? { signal } : {}),
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data?.error || `Request failed (${res.status})`);
-  }
-  return data;
 }
 
 export function validateLocation(str) {
@@ -77,29 +65,4 @@ export function cssEscape(value) {
     return window.CSS.escape(String(value));
   }
   return String(value).replace(/["\\]/g, '\\$&');
-}
-
-export function syncThemeScheme() {
-  const probe = document.createElement('span');
-  probe.style.cssText = 'position:absolute;visibility:hidden;color:var(--background, #f7f7f8)';
-  document.documentElement.appendChild(probe);
-  const computed = window.getComputedStyle(probe).color;
-  probe.remove();
-  const nums = (computed.match(/[\d.]+/g) || []).map(Number);
-  if (nums.length < 3) return;
-  const scale = computed.startsWith('color(') ? 1 : 255;
-  const [r, g, b] = nums.slice(0, 3).map((v) => v / scale);
-  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  const theme = lum < 0.5 ? 'dark' : 'light';
-  if (document.documentElement.dataset.theme !== theme) {
-    document.documentElement.dataset.theme = theme;
-  }
-}
-
-export function observeThemeScheme() {
-  syncThemeScheme();
-  new MutationObserver(syncThemeScheme).observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ['style'],
-  });
 }

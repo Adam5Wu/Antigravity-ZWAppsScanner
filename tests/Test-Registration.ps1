@@ -14,7 +14,8 @@ $registerScript = Join-Path $repoRoot 'Register-Plugin.ps1'
 $buildReleaseScript = Join-Path $repoRoot 'shared\ps\Build-PluginRelease.ps1'
 . (Join-Path $repoRoot 'shared\ps\SafeDelete.ps1')
 . (Join-Path $repoRoot 'shared\ps\Mirror-PluginFiles.ps1')
-. (Join-Path $repoRoot 'shared\ps\TestEnvResolvers.ps1')
+. (Join-Path $repoRoot 'shared\test\TestCliResolvers.ps1')
+. (Join-Path $repoRoot 'shared\test\TestOrder.ps1')
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
@@ -83,6 +84,8 @@ try {
                 'sidecars\scanner\sidecar.json',
                 'sidecars\scanner\package.json',
                 'sidecars\scanner\main.mjs',
+                'sidecars\scanner\stateStore.mjs',
+                'sidecars\scanner\uiApi.mjs',
                 'sidecars\scanner\scanner.mjs',
                 'sidecars\scanner\index.html',
                 'sidecars\scanner\styles.css',
@@ -93,11 +96,13 @@ try {
                 'sidecars\scanner\ui\armControls.js',
                 'shared\js\sidecarBootstrap.mjs',
                 'shared\js\dataDir.mjs',
-                'shared\ui\twoClickArm.js'
+                'shared\ui\twoClickArm.js',
+                'shared\ui\sidecarClient.js',
+                'shared\ui\themeSync.js'
             ) `
             -ForbiddenRelPaths @(
-                'assets\panel-screenshot-dark.png',
-                'assets\panel-screenshot-light.png',
+                'assets\panel-dark.png',
+                'assets\panel-light.png',
                 'shared\.git',
                 'shared\test',
                 'shared\tests'
@@ -105,9 +110,28 @@ try {
             -ThrowOnFailure
         Assert-True $valid 'Layout valid'
 
+        $pkgCfg = ([System.IO.File]::ReadAllText((Join-Path $dest 'sidecars\scanner\package.json'), $utf8Strict)) | ConvertFrom-Json
+        Assert-True ([bool]$pkgCfg.private) 'Registered sidecar package.json has private: true'
+
         $sidecarCfg = ([System.IO.File]::ReadAllText((Join-Path $dest 'sidecars\scanner\sidecar.json'), $utf8Strict)) | ConvertFrom-Json
         Assert-Equal $sidecarCfg.args[0] 'main.mjs' 'Self-contained args[0] is main.mjs'
+        Assert-True ($null -ne $sidecarCfg.PSObject.Properties['env']) 'Registered sidecar.json defines env'
         Assert-True (-not [string]::IsNullOrWhiteSpace($sidecarCfg.env.ZWAPPS_SCANNER_SYNCED_AT)) 'Synced timestamp stamped'
+    }
+
+    Register-TestCase 'Register-Plugin: resolves relative -PluginRoot against PowerShell provider location' {
+        $cwdRoot = Join-Path $tempRoot 'rel_cwd'
+        [void][System.IO.Directory]::CreateDirectory($cwdRoot)
+        Push-Location -LiteralPath $cwdRoot
+        try {
+            & $registerScript -PluginRoot '.\rel_plugin_dir'
+        }
+        finally {
+            Pop-Location
+        }
+        $expectedDest = Join-Path $cwdRoot 'rel_plugin_dir'
+        Assert-True ([System.IO.File]::Exists((Join-Path $expectedDest 'plugin.json'))) 'Relative -PluginRoot resolved against PowerShell CWD'
+        Assert-True ([System.IO.File]::Exists((Join-Path $expectedDest 'sidecars\scanner\stateStore.mjs'))) 'Relative -PluginRoot copied stateStore.mjs'
     }
 
     Register-TestCase 'Register-Plugin: -PluginDir alias prunes stale files, screenshots & __pycache__ while preserving logs' {
@@ -115,7 +139,7 @@ try {
         & $registerScript -PluginRoot $dest
 
         $staleJs = Join-Path $dest 'sidecars\scanner\obsolete.js'
-        $stalePng = Join-Path $dest 'assets\panel-screenshot-dark.png'
+        $stalePng = Join-Path $dest 'assets\panel-dark.png'
         $stalePyDir = Join-Path $dest 'sidecars\scanner\__pycache__'
         $keepLog = Join-Path $dest 'sidecars\scanner\sidecar.log'
 
@@ -169,8 +193,12 @@ try {
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir '.git'))) 'No .git in release zip'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'shared\.git'))) 'No shared/.git in release zip'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'shared\test'))) 'No shared/test in release zip'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'shared\py'))) 'No shared/py in release zip'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'shared\ps\TestRamScratch.ps1'))) 'No shared/ps/TestRamScratch.ps1 in release zip'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'TODO.md'))) 'No TODO.md in release zip'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'tests'))) 'No tests/ in release zip'
-        Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'assets\panel-screenshot-dark.png'))) 'No dev screenshots in release zip'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'assets\panel-dark.png'))) 'No dev dark screenshot in release zip'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'assets\panel-light.png'))) 'No dev light screenshot in release zip'
 
         $installedFromZip = Join-Path $zipWork 'installed_from_zip'
         & (Join-Path $unpackedDir 'Register-Plugin.ps1') -PluginRoot $installedFromZip
@@ -184,16 +212,20 @@ try {
                 'skills\zw-appliance-scanner\SKILL.md',
                 'sidecars\scanner\sidecar.json',
                 'sidecars\scanner\main.mjs',
+                'sidecars\scanner\stateStore.mjs',
+                'sidecars\scanner\uiApi.mjs',
                 'sidecars\scanner\scanner.mjs',
                 'sidecars\scanner\app.js',
                 'sidecars\scanner\ui\armControls.js',
                 'shared\js\sidecarBootstrap.mjs',
                 'shared\js\dataDir.mjs',
-                'shared\ui\twoClickArm.js'
+                'shared\ui\twoClickArm.js',
+                'shared\ui\sidecarClient.js',
+                'shared\ui\themeSync.js'
             ) `
             -ForbiddenRelPaths @(
-                'assets\panel-screenshot-dark.png',
-                'assets\panel-screenshot-light.png',
+                'assets\panel-dark.png',
+                'assets\panel-light.png',
                 'shared\test',
                 'shared\tests'
             ) `
@@ -203,9 +235,17 @@ try {
         # Confirm the standalone installed sidecar module imports cleanly with zero repo references
         $nodeExe = Resolve-AgyNodeCommand -AllowSystemNodeFallback
         $installedMainUri = ([System.Uri](Join-Path $installedFromZip 'sidecars\scanner\main.mjs')).AbsoluteUri
-        $global:LASTEXITCODE = 0
-        & $nodeExe --input-type=module -e "const m = await import('$installedMainUri'); if (typeof m.startSidecar !== 'function') process.exit(2);"
-        Assert-Equal $LASTEXITCODE 0 'Standalone installed main.mjs imports cleanly via Node'
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $global:LASTEXITCODE = 0
+            $nodeOut = & $nodeExe --input-type=module -e "const m = await import('$installedMainUri'); if (typeof m.startSidecar !== 'function') process.exit(2);" 2>&1
+            $nodeEc = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
+        }
+        finally {
+            $ErrorActionPreference = $prevEap
+        }
+        Assert-Equal $nodeEc 0 ("Standalone installed main.mjs imports cleanly via Node: " + ($nodeOut -join ' '))
     }
 
     Invoke-OrderedTestCases -Cases @($script:RegisteredCases.ToArray()) -Salt 'Test-Registration' -InvokeCase {

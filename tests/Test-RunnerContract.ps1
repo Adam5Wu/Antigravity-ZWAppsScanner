@@ -11,7 +11,8 @@ $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $repoRoot 'shared\ps\SafeDelete.ps1')
-. (Join-Path $repoRoot 'shared\ps\TestEnvResolvers.ps1')
+. (Join-Path $repoRoot 'shared\test\TestCliResolvers.ps1')
+. (Join-Path $repoRoot 'shared\test\TestOrder.ps1')
 
 $runnerPath = Join-Path $repoRoot 'tests\Run-ProgrammaticChecks.ps1'
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('zw_runner_test_' + [Guid]::NewGuid().ToString('N'))
@@ -62,22 +63,25 @@ try {
         $ErrorActionPreference = 'Continue'
         try {
             $global:LASTEXITCODE = 0
-            $singleOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runnerPath -Only Lint -CiOnly -QuietPass 2>&1
+            $singleOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runnerPath -Only ScannerUnit -CiOnly -MaxWorkers 1 -QuietPass 2>&1
             $singleEc = $LASTEXITCODE
         }
         finally {
             $ErrorActionPreference = $prevEap
         }
-        Assert-Equal $singleEc 0 ("Single-suite -Only Lint failed: " + ($singleOut -join ' '))
+        Assert-Equal $singleEc 0 ("Single-suite -Only ScannerUnit failed: " + ($singleOut -join ' '))
     }
 
-    Register-TestCase 'Runner parallel Start-Job propagates non-zero sub-suite exit code' {
+    Register-TestCase 'Runner parallel worker pool propagates non-zero sub-suite exit code' {
         $probeRoot = Join-Path $tempRoot 'runner_fail_probe'
-        foreach ($d in @('shared\ps', 'tests')) {
+        foreach ($d in @('shared\ps', 'shared\test', 'tests')) {
             [void][System.IO.Directory]::CreateDirectory((Join-Path $probeRoot $d))
         }
         [System.IO.File]::Copy((Join-Path $repoRoot 'shared\ps\SafeDelete.ps1'), (Join-Path $probeRoot 'shared\ps\SafeDelete.ps1'), $true)
-        [System.IO.File]::Copy((Join-Path $repoRoot 'shared\ps\TestEnvResolvers.ps1'), (Join-Path $probeRoot 'shared\ps\TestEnvResolvers.ps1'), $true)
+        [System.IO.File]::Copy((Join-Path $repoRoot 'shared\ps\TestRamScratch.ps1'), (Join-Path $probeRoot 'shared\ps\TestRamScratch.ps1'), $true)
+        foreach ($tf in @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'shared\test') -Filter '*.ps1' -File)) {
+            [System.IO.File]::Copy($tf.FullName, (Join-Path $probeRoot ("shared\test\" + $tf.Name)), $true)
+        }
         [System.IO.File]::Copy($runnerPath, (Join-Path $probeRoot 'tests\Run-ProgrammaticChecks.ps1'), $true)
         $utf8Bom = New-Object System.Text.UTF8Encoding($true)
         [System.IO.File]::WriteAllText((Join-Path $probeRoot 'tests\Test-EncodingAndSyntax.ps1'), "Write-Host 'intentional failure'`r`nexit 1`r`n", $utf8Bom)
@@ -87,7 +91,7 @@ try {
         $ErrorActionPreference = 'Continue'
         try {
             $global:LASTEXITCODE = 0
-            $failOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $probeRoot 'tests\Run-ProgrammaticChecks.ps1') -Only EncodingAndSyntax,Registration -CiOnly -QuietPass 2>&1
+            $failOut = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $probeRoot 'tests\Run-ProgrammaticChecks.ps1') -Only EncodingAndSyntax,Registration -CiOnly -MaxWorkers 2 -QuietPass 2>&1
             $failEc = $LASTEXITCODE
         }
         finally {

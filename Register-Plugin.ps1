@@ -28,7 +28,8 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $srcRoot = (Resolve-Path -LiteralPath (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path.TrimEnd('\', '/')
-$regDir = [System.IO.Path]::GetFullPath($PluginRoot).TrimEnd('\', '/')
+$providerPluginRoot = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($PluginRoot)
+$regDir = [System.IO.Path]::GetFullPath($providerPluginRoot).TrimEnd('\', '/')
 
 if ($srcRoot.Equals($regDir, [System.StringComparison]::OrdinalIgnoreCase)) {
     Write-Host "Repository is already located at '$regDir'; no registration copy required." -ForegroundColor Green
@@ -43,12 +44,10 @@ if (-not [System.IO.File]::Exists($mirrorHelper)) {
 
 Assert-SafePluginRoot -PluginRoot $regDir -ExpectedPluginId 'esp-zw-app-scanner' -AllowForce:$Force
 
-$utf8Strict = New-Object System.Text.UTF8Encoding($false, $true)
 $sidecarSrcPath = Join-Path $srcRoot 'sidecars\scanner\sidecar.json'
 if (-not [System.IO.File]::Exists($sidecarSrcPath)) {
     throw "Missing source sidecar manifest: '$sidecarSrcPath'"
 }
-$sidecarTemplate = ([System.IO.File]::ReadAllText($sidecarSrcPath, $utf8Strict)) | ConvertFrom-Json
 
 $normSrcRoot = $srcRoot -replace '\\', '/'
 $sidecarArgs = if ($LinkSource) {
@@ -62,33 +61,6 @@ $targetDesc = if ($LinkSource) {
 }
 else {
     "$regDir\sidecars\scanner\main.mjs (self-contained)"
-}
-
-$sidecarObj = [ordered]@{}
-foreach ($prop in $sidecarTemplate.PSObject.Properties) {
-    if ($prop.Name -eq 'args' -or $prop.Name -eq 'env') {
-        continue
-    }
-    $sidecarObj[$prop.Name] = $prop.Value
-}
-
-$sidecarEnv = [ordered]@{}
-if ($sidecarTemplate.PSObject.Properties['env'] -and $null -ne $sidecarTemplate.env) {
-    foreach ($ep in $sidecarTemplate.env.PSObject.Properties) {
-        $sidecarEnv[$ep.Name] = $ep.Value
-    }
-}
-$sidecarEnv['ZWAPPS_SCANNER_SYNCED_AT'] = [DateTime]::UtcNow.ToString('o')
-
-$orderedSidecar = [ordered]@{}
-$orderedSidecar['command'] = if ($sidecarObj.Contains('command')) { $sidecarObj['command'] } else { 'node' }
-$orderedSidecar['args'] = @($sidecarArgs)
-$orderedSidecar['restart_policy'] = if ($sidecarObj.Contains('restart_policy')) { $sidecarObj['restart_policy'] } else { 'always' }
-$orderedSidecar['env'] = $sidecarEnv
-foreach ($k in $sidecarObj.Keys) {
-    if ($k -notin @('command', 'args', 'restart_policy')) {
-        $orderedSidecar[$k] = $sidecarObj[$k]
-    }
 }
 
 $baseBundleFiles = @(
@@ -114,13 +86,17 @@ if (-not $LinkSource) {
     $sidecarBundleFiles = @(
         'sidecars\scanner\package.json',
         'sidecars\scanner\main.mjs',
+        'sidecars\scanner\stateStore.mjs',
+        'sidecars\scanner\uiApi.mjs',
         'sidecars\scanner\scanner.mjs',
         'sidecars\scanner\index.html',
         'sidecars\scanner\styles.css',
         'sidecars\scanner\app.js',
         'shared\js\sidecarBootstrap.mjs',
         'shared\js\dataDir.mjs',
-        'shared\ui\twoClickArm.js'
+        'shared\ui\twoClickArm.js',
+        'shared\ui\sidecarClient.js',
+        'shared\ui\themeSync.js'
     )
     $bundleFiles = $baseBundleFiles + $sidecarBundleFiles
     $mirrorDirs += 'sidecars\scanner\ui'
@@ -149,12 +125,16 @@ else {
     -PruneDirs $pruneDirs `
     -PreserveDestRelPaths $preservePaths)
 
-Write-TextAtomicUtf8NoBom -Path (Join-Path $regDir 'sidecars\scanner\sidecar.json') -Content (($orderedSidecar | ConvertTo-Json -Depth 6) + "`n")
+Write-RegisteredSidecarManifest `
+    -SourcePath $sidecarSrcPath `
+    -DestPath (Join-Path $regDir 'sidecars\scanner\sidecar.json') `
+    -CommandArgs $sidecarArgs `
+    -SyncTimestampEnvVar 'ZWAPPS_SCANNER_SYNCED_AT'
 
 [void](Test-PluginRegisteredLayout `
     -PluginRoot $regDir `
     -RequiredRelPaths $requiredLayout `
-    -ForbiddenRelPaths @('assets\panel-screenshot-dark.png', 'assets\panel-screenshot-light.png', 'shared\test') `
+    -ForbiddenRelPaths @('assets\panel-dark.png', 'assets\panel-light.png', 'shared\test') `
     -ThrowOnFailure)
 
 Write-Host "Registered plugin 'esp-zw-app-scanner' -> $targetDesc" -ForegroundColor Green

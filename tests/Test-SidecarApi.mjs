@@ -2,119 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { createEnvGuard } from '../shared/test/headlessBrowser.mjs';
 import { registerOrderedTests } from '../shared/test/orderGuard.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MAIN_MODULE_URL = pathToFileURL(path.resolve(__dirname, '..', 'sidecars', 'scanner', 'main.mjs')).href;
 
-/**
- * Faithful in-test SidecarApp matching host sidecar_sdk HTTP routing and
- * x-sidecar-token enforcement on non-GET routes for CI-safe real HTTP testing.
- */
-class MockResponse {
-  constructor(body, { contentType = 'text/plain', status = 200, headers } = {}) {
-    this.body = body;
-    this.contentType = contentType;
-    this.status = status;
-    this.headers = headers;
-  }
-}
-
-function createLoopbackMockSidecarApp(token = 'zw-test-token') {
-  return class MockSidecarApp {
-    #pages = new Map();
-    #apis = new Map();
-    #server = null;
-    #port = 0;
-
-    page(routePath, handler) {
-      this.#pages.set(routePath, handler);
-    }
-
-    api(routePath, handler, method = 'POST') {
-      if (!this.#apis.has(routePath)) {
-        this.#apis.set(routePath, new Map());
-      }
-      this.#apis.get(routePath).set(method.toUpperCase(), handler);
-    }
-
-    get port() {
-      return this.#port;
-    }
-
-    run() {
-      const server = http.createServer(async (req, res) => {
-        const url = new URL(req.url, 'http://127.0.0.1');
-        if (req.method !== 'GET' && token) {
-          const provided = req.headers['x-sidecar-token'] || url.searchParams.get('token');
-          if (provided !== token) {
-            res.writeHead(401, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: 'unauthorized' }));
-            return;
-          }
-        }
-
-        if (req.method === 'GET' && this.#pages.has(url.pathname)) {
-          const content = await this.#pages.get(url.pathname)();
-          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-          res.end(content);
-          return;
-        }
-
-        if (this.#apis.has(url.pathname)) {
-          const methodMap = this.#apis.get(url.pathname);
-          if (!methodMap.has(req.method)) {
-            res.writeHead(405, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: 'Method Not Allowed' }));
-            return;
-          }
-          const handler = methodMap.get(req.method);
-          let body = '';
-          req.on('data', (chunk) => { body += chunk; });
-          req.on('end', async () => {
-            try {
-              const data = body ? JSON.parse(body) : {};
-              const result = await handler(data);
-              if (result instanceof MockResponse || (result && typeof result === 'object' && result.contentType && result.body !== undefined)) {
-                res.writeHead(result.status || 200, { 'Content-Type': result.contentType, ...result.headers });
-                res.end(result.body);
-                return;
-              }
-              res.writeHead(200, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify(result));
-            } catch (err) {
-              res.writeHead(500, { 'Content-Type': 'application/json' });
-              res.end(JSON.stringify({ error: err.message }));
-            }
-          });
-          return;
-        }
-
-        res.writeHead(404);
-        res.end('Not found');
-      });
-
-      this.#server = server;
-      return new Promise((resolve) => {
-        server.listen(0, '127.0.0.1', () => {
-          this.#port = server.address().port;
-          resolve(server);
-        });
-      });
-    }
-
-    stop() {
-      return new Promise((resolve) => (this.#server ? this.#server.close(() => resolve()) : resolve()));
-    }
-  };
-}
-
-const sdkLoader = process.env.ZW_TEST_SIDECAR_SDK_LOADER;
+const sdkLoader = process.env.AGY_HOST_SIDECAR_SDK_LOADER || process.env.ZW_TEST_SIDECAR_SDK_LOADER;
 
 const apiTestCases = [
   {
@@ -157,19 +55,33 @@ const apiTestCases = [
       const { startSidecar } = await import('../sidecars/scanner/main.mjs');
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zw_api_'));
       const token = 'zw-secret-token';
-      const MockSidecarApp = createLoopbackMockSidecarApp(token);
+      const envGuard = createEnvGuard([
+        'ANTIGRAVITY_LS_ADDRESS',
+        'ANTIGRAVITY_CSRF_TOKEN',
+        'ANTIGRAVITY_SIDECAR_WEB_PORT',
+        'ANTIGRAVITY_SIDECAR_UI_TOKEN',
+      ]);
+      process.env.ANTIGRAVITY_LS_ADDRESS = '127.0.0.1:1';
+      process.env.ANTIGRAVITY_CSRF_TOKEN = 'zw-csrf';
+      process.env.ANTIGRAVITY_SIDECAR_WEB_PORT = '0';
+      process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN = token;
 
       let releaseSlowScan = null;
       let observedShouldCancel = null;
+      let failSingleProbe = false;
       const openedUrls = [];
 
       const sidecar = await startSidecar({
         dataDir: tmpDir,
         enableAutoRefresh: false,
-        SidecarApp: MockSidecarApp,
-        Response: MockResponse,
         deps: {
           detectDefaultScanConfig: () => ({ prefix: '192.168.10', start: 1, end: 5 }),
+          probeAppliance: async (ip) => {
+            if (failSingleProbe) {
+              throw new Error('Probe timeout');
+            }
+            return { isZw: false, ip };
+          },
           openExternalHttpUrl: (ip, subPath) => {
             const url = `http://${ip}${subPath}`;
             openedUrls.push(url);
@@ -194,7 +106,8 @@ const apiTestCases = [
       });
 
       try {
-        const baseUrl = `http://127.0.0.1:${sidecar.app.port}`;
+        const port = sidecar.server.address().port;
+        const baseUrl = `http://127.0.0.1:${port}`;
         const authHeaders = {
           'Content-Type': 'application/json',
           'x-sidecar-token': token,
@@ -229,6 +142,8 @@ const apiTestCases = [
           ['/ui/render.js', 'application/javascript'],
           ['/ui/armControls.js', 'application/javascript'],
           ['/shared/ui/twoClickArm.js', 'application/javascript'],
+          ['/shared/ui/sidecarClient.js', 'application/javascript'],
+          ['/shared/ui/themeSync.js', 'application/javascript'],
         ]) {
           const r = await fetch(`${baseUrl}${staticPath}`);
           assert.equal(r.status, 200, `Expected 200 on GET ${staticPath}`);
@@ -316,6 +231,24 @@ const apiTestCases = [
         assert.equal(openRes.status, 200);
         assert.deepEqual(openedUrls, ['http://192.168.10.22/config/']);
 
+        // Single-device /api/refresh probe failure returns HTTP 502 { ok: false, code: 'REFRESH_FAILED' }
+        failSingleProbe = true;
+        try {
+          const refreshErrRes = await fetch(`${baseUrl}/api/refresh`, {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify({ ip: '192.168.10.99' }),
+          });
+          assert.equal(refreshErrRes.status, 502);
+          const refreshErrBody = await refreshErrRes.json();
+          assert.equal(refreshErrBody.ok, false);
+          assert.equal(refreshErrBody.code, 'REFRESH_FAILED');
+          assert.equal(refreshErrBody.ip, '192.168.10.99');
+          assert.match(refreshErrBody.error, /Probe timeout/i);
+        } finally {
+          failSingleProbe = false;
+        }
+
         // 7. Active scan conflict -> 409, and shutdown cancels via shouldCancel
         const scanStartRes = await fetch(`${baseUrl}/api/scan`, {
           method: 'POST',
@@ -334,11 +267,14 @@ const apiTestCases = [
         assert.equal(conflictBody.ok, false);
         assert.equal(conflictBody.code, 'SCAN_IN_PROGRESS');
 
+        sidecar.server?.closeAllConnections?.();
         await sidecar.stop();
         assert.equal(observedShouldCancel?.(), true);
       } finally {
         if (releaseSlowScan) releaseSlowScan();
+        sidecar.server?.closeAllConnections?.();
         await sidecar.stop();
+        envGuard.restore();
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }
     },

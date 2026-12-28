@@ -11,12 +11,12 @@ This document describes the trust boundaries, HTTP authentication posture, input
 
 Antigravity's host `sidecar_sdk` enforces the per-session `x-sidecar-token` header on non-`GET` requests while allowing unauthenticated `GET` requests for static page assets. To prevent unauthenticated cross-origin or local process reads of device inventory:
 
-1. **Zero JSON data `GET` routes**: `GET` is restricted strictly to static HTML, CSS, and JavaScript files (`/`, `/styles.css`, `/app.js`, `/ui/*.js`, `/shared/ui/twoClickArm.js`, and host-provided `/preload.js`).
+1. **Zero JSON data `GET` routes**: `GET` is restricted strictly to static HTML, CSS, and JavaScript files (`/`, `/styles.css`, `/app.js`, `/ui/*.js`, `/shared/ui/{twoClickArm,sidecarClient,themeSync}.js`, and host-provided `/preload.js`).
 2. **Authenticated `POST`-only APIs**: All data, long-poll (`/api/state`), and mutation endpoints require `POST`. Unauthenticated `POST` requests are rejected with HTTP `401`, and `GET` requests against API paths are rejected with HTTP `405`.
 
 ## Input Validation and Error Handling
 
-- Every `/api/*` endpoint validates request payloads and returns structured `400` or `409` JSON error objects (`{ ok: false, error, code }`) via [sidecarBootstrap.mjs](../shared/js/sidecarBootstrap.mjs) instead of exposing unhandled exceptions.
+- Every `/api/*` endpoint in [uiApi.mjs](../sidecars/scanner/uiApi.mjs) validates request payloads and returns structured `400`, `409`, or `502` JSON error objects (`{ ok: false, error, code }`) via [sidecarBootstrap.mjs](../shared/js/sidecarBootstrap.mjs) instead of exposing unhandled exceptions.
 - **Subnet and range validation**: `/api/config` and `/api/scan` strictly validate IPv4 `/24` prefixes, host octet bounds, and range expressions, rejecting active-scan overlaps with HTTP `409`.
 - **Browser launch safety**: `/api/open` validates the target IPv4 address and restricts the path to a safe relative HTTP path without traversal segments (`..`), invoking platform launchers (`rundll32.exe`, `open`, `xdg-open`) with `execFile` rather than a shell.
 - **Appliance metadata**: Device locations are validated for control characters and UTF-8 byte length before issuing `PUT /!sys/config?section=identity`, and `bootSerial` tokens are verified server-side before issuing a reboot request.
