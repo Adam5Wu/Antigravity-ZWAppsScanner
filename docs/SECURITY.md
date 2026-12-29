@@ -11,7 +11,7 @@ This document describes the trust boundaries, HTTP authentication posture, input
 
 Antigravity's host `sidecar_sdk` enforces the per-session `x-sidecar-token` header on non-`GET` requests while allowing unauthenticated `GET` requests for static page assets. To prevent unauthenticated cross-origin or local process reads of device inventory:
 
-1. **Zero JSON data `GET` routes**: `GET` is restricted strictly to static HTML, CSS, and JavaScript files (`/`, `/styles.css`, `/app.js`, `/ui/*.js`, `/shared/ui/{twoClickArm,sidecarClient,themeSync}.js`, and host-provided `/preload.js`).
+1. **Zero JSON data `GET` routes**: `GET` is restricted strictly to static HTML, CSS, and the bundled classic JavaScript entrypoint (`/`, `/styles.css`, bundled `/app.js`, and host-provided `/preload.js`). Internal UI and shared helper modules are bundled server-side via `createClassicUiBundleServer` and are never served as raw module routes.
 2. **Authenticated `POST`-only APIs**: All data, long-poll (`/api/state`), and mutation endpoints require `POST`. Unauthenticated `POST` requests are rejected with HTTP `401`, and `GET` requests against API paths are rejected with HTTP `405`.
 
 ## Input Validation and Error Handling

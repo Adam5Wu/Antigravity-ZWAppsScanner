@@ -26,6 +26,7 @@ import {
   sortDevices as uiSortDevices,
 } from '../sidecars/scanner/ui/sort.js';
 import { createArmControls } from '../sidecars/scanner/ui/armControls.js';
+import { renderHeader } from '../sidecars/scanner/ui/render.js';
 
 const unitTestCases = [
   {
@@ -182,6 +183,103 @@ const unitTestCases = [
       } finally {
         controls.destroy();
       }
+    },
+  },
+  {
+    name: 'renderHeader deduplicates activeScan.error toasts by scan id or error fallback',
+    fn: () => {
+      const makeEl = () => {
+        const classes = new Set();
+        return {
+          textContent: '',
+          innerHTML: '',
+          disabled: false,
+          style: {},
+          classList: {
+            add: (...names) => names.forEach((n) => classes.add(n)),
+            remove: (...names) => names.forEach((n) => classes.delete(n)),
+            toggle: (name, force) => {
+              const on = force === undefined ? !classes.has(name) : Boolean(force);
+              if (on) classes.add(name);
+              else classes.delete(name);
+            },
+          },
+        };
+      };
+      const elems = {
+        'summary-badge': makeEl(),
+        'last-scan': makeEl(),
+        'scan-btn': makeEl(),
+        'scan-btn-label': makeEl(),
+        'scan-countdown-bar': makeEl(),
+        'scan-progress-wrap': makeEl(),
+        'scan-progress-bar': makeEl(),
+        'sort-bar': makeEl(),
+      };
+      const byId = (id) => elems[id] || null;
+      const ui = {
+        snap: null,
+        sortRules: [{ key: 'ip', dir: 'asc' }],
+        renderedSortSig: '',
+        rangeInitialized: true,
+        scanArmed: null,
+        seenScanErrorId: null,
+      };
+      const toasts = [];
+      const opts = {
+        applyScanConfigToInputs: () => {},
+        onScanArmedCleared: () => {},
+        onScanError: (msg) => toasts.push(msg),
+      };
+
+      // 1. Same scan id + error across re-renders toasts only once
+      ui.snap = {
+        devices: [],
+        lastScanAt: null,
+        lastScanDurationMs: null,
+        activeScan: { id: 1, running: false, error: 'Scan failed' },
+      };
+      renderHeader(ui, byId, opts);
+      renderHeader(ui, byId, opts);
+      assert.deepEqual(toasts, ['Scan failed']);
+      assert.equal(ui.seenScanErrorId, 1);
+
+      // 2. Clearing activeScan.error resets seenScanErrorId
+      ui.snap = {
+        ...ui.snap,
+        activeScan: { id: 1, running: false, error: null },
+      };
+      renderHeader(ui, byId, opts);
+      assert.equal(ui.seenScanErrorId, null);
+      assert.deepEqual(toasts, ['Scan failed']);
+
+      // 3. New scan id with the same error message toasts again
+      ui.snap = {
+        ...ui.snap,
+        activeScan: { id: 2, running: false, error: 'Scan failed' },
+      };
+      renderHeader(ui, byId, opts);
+      renderHeader(ui, byId, opts);
+      assert.deepEqual(toasts, ['Scan failed', 'Scan failed']);
+      assert.equal(ui.seenScanErrorId, 2);
+
+      // 4. Fallback key when activeScan.id is nullish deduplicates same message and fires on new message
+      ui.snap = {
+        ...ui.snap,
+        activeScan: { running: false, error: 'Fallback error' },
+      };
+      renderHeader(ui, byId, opts);
+      renderHeader(ui, byId, opts);
+      assert.equal(ui.seenScanErrorId, 'Fallback error');
+      assert.deepEqual(toasts, ['Scan failed', 'Scan failed', 'Fallback error']);
+
+      ui.snap = {
+        ...ui.snap,
+        activeScan: { running: false, error: 'Different fallback error' },
+      };
+      renderHeader(ui, byId, opts);
+      assert.equal(ui.seenScanErrorId, 'Different fallback error');
+      assert.deepEqual(toasts, ['Scan failed', 'Scan failed', 'Fallback error', 'Different fallback error']);
     },
   },
 ];

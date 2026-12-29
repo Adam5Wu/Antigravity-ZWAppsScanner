@@ -3,10 +3,8 @@
  * API route registration for Antigravity-ZWAppsScanner (`esp-zw-app-scanner/scanner`).
  */
 
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createClassicUiBundleServer } from '../../shared/js/classicUiBundle.mjs';
-import { injectSidecarVersion, jsonError, readSidecarVersion } from '../../shared/js/sidecarBootstrap.mjs';
+import { jsonError, registerClassicUiRoutes } from '../../shared/js/sidecarBootstrap.mjs';
 import {
   isValidIpv4,
   isValidPrefix,
@@ -144,7 +142,7 @@ export function validateOpenPath(rawPath) {
   return { ok: true, path: trimmed };
 }
 
-export function createStaticAssetMap({ scannerDir, sharedDir: _sharedDir }) {
+export function createStaticAssetMap({ scannerDir }) {
   return {
     '/styles.css': [join(scannerDir, 'styles.css'), 'text/css; charset=utf-8'],
   };
@@ -161,49 +159,13 @@ export function registerScannerRoutes(
     controller,
   }
 ) {
-  const staticAssets = createStaticAssetMap({ scannerDir, sharedDir });
-  const panelVersion = readSidecarVersion(scannerDir);
-  const bundleServer = createClassicUiBundleServer({
-    entryPath: join(scannerDir, 'app.js'),
-    allowedRoots: [scannerDir, join(sharedDir, 'ui')],
-    watchMtimes: true,
+  registerClassicUiRoutes(app, {
+    webRoot: scannerDir,
+    sharedUiDir: join(sharedDir, 'ui'),
+    ResponseCtor,
+    bootAssetVersion,
+    onPageRequest: () => controller.triggerPanelOpenRefresh(),
   });
-
-  app.page('/', () => {
-    controller.triggerPanelOpenRefresh();
-    const rendered = injectSidecarVersion(
-      readFileSync(join(scannerDir, 'index.html'), 'utf-8')
-        .replace('href="/styles.css"', `href="/styles.css?v=${bootAssetVersion}"`)
-        .replace('src="/app.js"', `src="/app.js?v=${bundleServer.getVersion()}"`),
-      panelVersion
-    );
-    return new ResponseCtor(rendered, {
-      contentType: 'text/html; charset=utf-8',
-      headers: { 'Cache-Control': 'no-store' },
-    });
-  });
-
-  app.api(
-    '/app.js',
-    () =>
-      new ResponseCtor(bundleServer.getBundle().code, {
-        contentType: 'application/javascript; charset=utf-8',
-        headers: { 'Cache-Control': 'no-store' },
-      }),
-    'GET'
-  );
-
-  for (const [route, [filePath, contentType]] of Object.entries(staticAssets)) {
-    app.api(
-      route,
-      () =>
-        new ResponseCtor(readFileSync(filePath, 'utf-8'), {
-          contentType,
-          headers: { 'Cache-Control': 'no-store' },
-        }),
-      'GET'
-    );
-  }
 
   app.api(
     '/api/state',

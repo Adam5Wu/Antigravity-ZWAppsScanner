@@ -94,6 +94,7 @@ if (-not $LinkSource) {
         'sidecars\scanner\app.js',
         'shared\js\sidecarBootstrap.mjs',
         'shared\js\dataDir.mjs',
+        'shared\js\fsAtomic.mjs',
         'shared\js\classicUiBundle.mjs',
         'shared\ui\twoClickArm.js',
         'shared\ui\sidecarClient.js',
@@ -103,6 +104,7 @@ if (-not $LinkSource) {
     $mirrorDirs += 'sidecars\scanner\ui'
     $requiredLayout += $sidecarBundleFiles + @(
         'sidecars\scanner\ui\api.js',
+        'sidecars\scanner\ui\deviceRules.js',
         'sidecars\scanner\ui\sort.js',
         'sidecars\scanner\ui\render.js',
         'sidecars\scanner\ui\armControls.js'
@@ -135,7 +137,7 @@ Write-RegisteredSidecarManifest `
 [void](Test-PluginRegisteredLayout `
     -PluginRoot $regDir `
     -RequiredRelPaths $requiredLayout `
-    -ForbiddenRelPaths @('assets\panel-dark.png', 'assets\panel-light.png', 'shared\test') `
+    -ForbiddenRelPaths @('assets\panel-dark.png', 'assets\panel-light.png', 'shared\.git', 'shared\test', 'shared\tests') `
     -ThrowOnFailure)
 
 Write-Host "Registered plugin 'esp-zw-app-scanner' -> $targetDesc" -ForegroundColor Green

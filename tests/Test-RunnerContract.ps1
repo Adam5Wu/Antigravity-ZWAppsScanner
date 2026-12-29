@@ -78,6 +78,8 @@ try {
             [void][System.IO.Directory]::CreateDirectory((Join-Path $probeRoot $d))
         }
         [System.IO.File]::Copy((Join-Path $repoRoot 'shared\ps\SafeDelete.ps1'), (Join-Path $probeRoot 'shared\ps\SafeDelete.ps1'), $true)
+        [System.IO.File]::Copy((Join-Path $repoRoot 'shared\ps\FileAtomic.ps1'), (Join-Path $probeRoot 'shared\ps\FileAtomic.ps1'), $true)
+        [System.IO.File]::Copy((Join-Path $repoRoot 'shared\ps\ProcessLiveness.ps1'), (Join-Path $probeRoot 'shared\ps\ProcessLiveness.ps1'), $true)
         [System.IO.File]::Copy((Join-Path $repoRoot 'shared\ps\TestRamScratch.ps1'), (Join-Path $probeRoot 'shared\ps\TestRamScratch.ps1'), $true)
         foreach ($tf in @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'shared\test') -Filter '*.ps1' -File)) {
             [System.IO.File]::Copy($tf.FullName, (Join-Path $probeRoot ("shared\test\" + $tf.Name)), $true)

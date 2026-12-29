@@ -200,6 +200,10 @@ export function renderHeader(ui, byId, { applyScanConfigToInputs, onScanArmedCle
   if (!ui.snap) return;
   const { scanConfig, activeScan, lastScanAt, lastScanDurationMs, devices = [] } = ui.snap;
 
+  if (!activeScan?.error) {
+    ui.seenScanErrorId = null;
+  }
+
   if (!ui.rangeInitialized && scanConfig) {
     ui.rangeInitialized = true;
     applyScanConfigToInputs(scanConfig);
@@ -263,7 +267,11 @@ export function renderHeader(ui, byId, { applyScanConfigToInputs, onScanArmedCle
     progWrap.classList.remove('is-active');
     progBar.style.width = '0%';
     if (activeScan?.error) {
-      onScanError(activeScan.error);
+      const scanErrKey = activeScan.id ?? activeScan.error;
+      if (ui.seenScanErrorId !== scanErrKey) {
+        ui.seenScanErrorId = scanErrKey;
+        onScanError(activeScan.error);
+      }
     }
   }
 

@@ -1,26 +1,13 @@
 import { apiPostJson } from '../../../shared/ui/sidecarClient.js';
 
-export { apiFetch } from '../../../shared/ui/sidecarClient.js';
-export { observeThemeScheme, syncThemeScheme } from '../../../shared/ui/themeSync.js';
-
-const UTF8_ENCODER = new globalThis.TextEncoder();
+export { observeThemeScheme } from '../../../shared/ui/themeSync.js';
+export { validateLocation } from './deviceRules.js';
 
 export function apiPost(path, payload = {}, { signal } = {}) {
   return apiPostJson(path, payload, {
     allowMalformedJson: true,
     ...(signal ? { signal } : {}),
   });
-}
-
-export function validateLocation(str) {
-  if (typeof str !== 'string') return 'Invalid location value.';
-  if (/[\x00-\x1F\x7F]/.test(str)) {
-    return 'Location cannot contain control characters.';
-  }
-  if (UTF8_ENCODER.encode(str).length > 64) {
-    return 'Location must be at most 64 UTF-8 bytes.';
-  }
-  return null;
 }
 
 export function tryParsePastedRange(text) {

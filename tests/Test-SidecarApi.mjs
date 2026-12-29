@@ -157,6 +157,7 @@ const apiTestCases = [
 
         for (const removedRoute of [
           '/ui/api.js',
+          '/ui/deviceRules.js',
           '/ui/sort.js',
           '/ui/render.js',
           '/ui/armControls.js',

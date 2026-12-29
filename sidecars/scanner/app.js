@@ -38,6 +38,7 @@ const ui = {
   cardErrors: {},
   cardErrorRafId: null,
   seenRebootErrorIds: {},
+  seenScanErrorId: null,
   toastTimer: null,
 };
 

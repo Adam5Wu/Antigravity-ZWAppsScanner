@@ -533,7 +533,10 @@ export async function startSidecar(options = {}) {
     },
   });
 
-  const started = await lifecycle.start({ autoRun });
+  const started = await lifecycle.start({
+    autoRun,
+    registerSignalHandlers: options.registerSignalHandlers,
+  });
   return {
     ...started,
     dataDir: stateStore.dataDir,

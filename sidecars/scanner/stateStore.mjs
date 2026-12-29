@@ -3,9 +3,10 @@
  * for Antigravity-ZWAppsScanner (`esp-zw-app-scanner/scanner`).
  */
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { resolveOwnSidecarDataDir } from '../../shared/js/dataDir.mjs';
+import { writeJsonAtomicSync } from '../../shared/js/fsAtomic.mjs';
 import {
   compareIps,
   detectDefaultScanConfig,
@@ -137,10 +138,7 @@ export function createStateStore({
 
   function savePersistedState() {
     try {
-      mkdirSync(DATA_DIR, { recursive: true });
-      const tmp = `${STATE_FILE}.tmp.${process.pid}`;
-      writeFileSync(tmp, JSON.stringify(persisted, null, 2), 'utf-8');
-      renameSync(tmp, STATE_FILE);
+      writeJsonAtomicSync(STATE_FILE, persisted, { ensureDir: true });
     } catch (err) {
       console.error('[zw_scanner] Failed to persist state.json:', err.message);
     }
