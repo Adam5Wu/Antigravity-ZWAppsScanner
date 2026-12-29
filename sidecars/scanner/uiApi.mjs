@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createClassicUiBundleServer } from '../../shared/js/classicUiBundle.mjs';
-import { jsonError } from '../../shared/js/sidecarBootstrap.mjs';
+import { injectSidecarVersion, jsonError, readSidecarVersion } from '../../shared/js/sidecarBootstrap.mjs';
 import {
   isValidIpv4,
   isValidPrefix,
@@ -162,6 +162,7 @@ export function registerScannerRoutes(
   }
 ) {
   const staticAssets = createStaticAssetMap({ scannerDir, sharedDir });
+  const panelVersion = readSidecarVersion(scannerDir);
   const bundleServer = createClassicUiBundleServer({
     entryPath: join(scannerDir, 'app.js'),
     allowedRoots: [scannerDir, join(sharedDir, 'ui')],
@@ -170,9 +171,16 @@ export function registerScannerRoutes(
 
   app.page('/', () => {
     controller.triggerPanelOpenRefresh();
-    return readFileSync(join(scannerDir, 'index.html'), 'utf-8')
-      .replace('href="/styles.css"', `href="/styles.css?v=${bootAssetVersion}"`)
-      .replace('src="/app.js"', `src="/app.js?v=${bundleServer.getVersion()}"`);
+    const rendered = injectSidecarVersion(
+      readFileSync(join(scannerDir, 'index.html'), 'utf-8')
+        .replace('href="/styles.css"', `href="/styles.css?v=${bootAssetVersion}"`)
+        .replace('src="/app.js"', `src="/app.js?v=${bundleServer.getVersion()}"`),
+      panelVersion
+    );
+    return new ResponseCtor(rendered, {
+      contentType: 'text/html; charset=utf-8',
+      headers: { 'Cache-Control': 'no-store' },
+    });
   });
 
   app.api(

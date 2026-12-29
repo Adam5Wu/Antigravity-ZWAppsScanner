@@ -114,6 +114,8 @@ button:disabled {
 .title-group {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
   gap: 8px;
 }
 
@@ -122,6 +124,14 @@ button:disabled {
   font-size: 14px;
   font-weight: 600;
   letter-spacing: -0.01em;
+}
+
+.title-version {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--zw-fg-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .summary-badge {

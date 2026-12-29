@@ -234,10 +234,21 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
               await withPage(browser, 'zw-browser-ui-range', async (page) => {
                 await page.goto(baseUrl);
                 await page.waitForText('#summary-badge', 'Ready');
+                assert.equal(await page.isVisible('#panel-version'), true);
+                assert.equal(await page.getText('#panel-version'), 'v2.0.0');
                 assert.equal(await page.isVisible('#empty-state'), true);
                 assert.equal(await page.isVisible('#device-list'), false);
                 assert.equal(await page.isVisible('#sort-bar'), false);
                 await page.assertNoHorizontalOverflow();
+                await page.setViewport(280, 800);
+                try {
+                  assert.equal(await page.isVisible('#panel-version'), true);
+                  const versionRect = await page.getRect('#panel-version');
+                  assert.ok(versionRect && versionRect.right <= 280, 'expected #panel-version to fit within narrow 280px viewport');
+                  await page.assertNoHorizontalOverflow();
+                } finally {
+                  await page.setViewport(420, 800);
+                }
                 await page.assertThemeAndApiContract({ token, darkBg: '#1a1a1a', darkFg: '#e6e6e6', lightBg: '#ffffff', lightFg: '#222222' });
 
                 await page.paste('#range-prefix', '192.168.42.10-20');

@@ -136,8 +136,11 @@ const apiTestCases = [
         // 3. Zero JSON data GET routes (all GET routes are strictly HTML/CSS/classic JS bundle)
         const htmlRes = await fetch(`${baseUrl}/`);
         assert.equal(htmlRes.status, 200, 'Expected 200 on GET /');
+        assert.equal(htmlRes.headers.get('cache-control'), 'no-store', 'Expected Cache-Control: no-store on GET /');
         assert.ok(htmlRes.headers.get('content-type')?.startsWith('text/html'), 'Unexpected content-type for /');
         const htmlBody = await htmlRes.text();
+        assert.match(htmlBody, /<span\b[^>]*\bid="panel-version"[^>]*>v2\.0\.0<\/span>/, 'GET / must render #panel-version with v2.0.0');
+        assert.equal(htmlBody.includes('<!--SIDECAR_VERSION-->'), false, 'GET / must replace SIDECAR_VERSION placeholder');
         assert.match(htmlBody, /<script\b[^>]*\bsrc="\/app\.js\?v=[0-9a-f]{12}"/i, 'GET / should reference versioned classic /app.js');
         assert.doesNotMatch(htmlBody, /\btype=["']?module\b/i, 'GET / must not contain type="module"');
 
