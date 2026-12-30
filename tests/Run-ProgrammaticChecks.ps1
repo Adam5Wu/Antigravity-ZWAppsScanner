@@ -86,17 +86,29 @@ $suites = @(
         UsesNode = $true
         Weight   = 10
         CiSafe   = $true
+    },
+    [pscustomobject]@{
+        Name             = 'ScreenshotCheck'
+        Kind             = 'mjs'
+        Path             = Join-Path $repoRoot 'scripts\screenshots\capture-screenshots.mjs'
+        RequiresBrowser  = $true
+        UseSidecarLoader = $true
+        OmitNodeTestFlag = $true
+        Arguments        = @('--check')
+        Weight           = 25
+        CiSafe           = $true
     }
 )
 
 $aliasMap = @{
-    'Encoding' = @('EncodingAndSyntax')
-    'Docs'     = @('EncodingAndSyntax')
-    'Register' = @('Registration')
-    'Unit'     = @('ScannerUnit')
-    'Api'      = @('SidecarApi')
-    'Browser'  = @('BrowserUi')
-    'Ui'       = @('BrowserUi')
+    'Encoding'    = @('EncodingAndSyntax')
+    'Docs'        = @('EncodingAndSyntax')
+    'Register'    = @('Registration')
+    'Unit'        = @('ScannerUnit')
+    'Api'         = @('SidecarApi')
+    'Browser'     = @('BrowserUi')
+    'Ui'          = @('BrowserUi')
+    'Screenshots' = @('ScreenshotCheck')
 }
 
 $runOut = Invoke-AgyTestSuiteMatrix `

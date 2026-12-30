@@ -12,6 +12,7 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $registerScript = Join-Path $repoRoot 'Register-Plugin.ps1'
 $buildReleaseScript = Join-Path $repoRoot 'shared\ps\Build-PluginRelease.ps1'
+$docsCheckScript = Join-Path $repoRoot 'shared\test\Invoke-RepoEncodingAndDocsCheck.ps1'
 . (Join-Path $repoRoot 'shared\ps\SafeDelete.ps1')
 . (Join-Path $repoRoot 'shared\ps\Mirror-PluginFiles.ps1')
 . (Join-Path $repoRoot 'shared\test\TestCliResolvers.ps1')
@@ -64,17 +65,24 @@ try {
                 'shared\js\classicUiBundle.mjs',
                 'shared\ui\twoClickArm.js',
                 'shared\ui\sidecarClient.js',
-                'shared\ui\themeSync.js'
+                'shared\ui\themeSync.js',
+                'shared\ui\themeTokens.css'
             ) `
             -ForbiddenRelPaths @(
                 'assets\panel-dark.png',
                 'assets\panel-light.png',
+                'scripts',
                 'shared\.git',
                 'shared\test',
                 'shared\tests'
             ) `
             -ThrowOnFailure
         Assert-True $valid 'Layout valid'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $dest 'scripts'))) 'No scripts/ in self-contained install'
+
+        $global:LASTEXITCODE = 0
+        & $docsCheckScript -RepoRoot $dest -CheckRelativeLinksOnly -Quiet
+        Assert-Equal ([int]$LASTEXITCODE) 0 'Self-contained install relative Markdown links are valid'
 
         $pkgCfg = ([System.IO.File]::ReadAllText((Join-Path $dest 'sidecars\scanner\package.json'), $utf8Strict)) | ConvertFrom-Json
         Assert-True ([bool]$pkgCfg.private) 'Registered sidecar package.json has private: true'
@@ -194,8 +202,14 @@ try {
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'shared\ps\TestRamScratch.ps1'))) 'No shared/ps/TestRamScratch.ps1 in release zip'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'TODO.md'))) 'No TODO.md in release zip'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'tests'))) 'No tests/ in release zip'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'scripts'))) 'No scripts/ in release zip'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'assets\panel-dark.png'))) 'No dev dark screenshot in release zip'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'assets\panel-light.png'))) 'No dev light screenshot in release zip'
+        Assert-True ([System.IO.File]::Exists((Join-Path $unpackedDir 'shared\ui\themeTokens.css'))) 'shared/ui/themeTokens.css included in release zip'
+
+        $global:LASTEXITCODE = 0
+        & $docsCheckScript -RepoRoot $unpackedDir -CheckRelativeLinksOnly -Quiet
+        Assert-Equal ([int]$LASTEXITCODE) 0 'Unpacked release zip relative Markdown links are valid'
 
         $installedFromZip = Join-Path $zipWork 'installed_from_zip'
         & (Join-Path $unpackedDir 'Register-Plugin.ps1') -PluginRoot $installedFromZip
@@ -221,16 +235,23 @@ try {
                 'shared\js\classicUiBundle.mjs',
                 'shared\ui\twoClickArm.js',
                 'shared\ui\sidecarClient.js',
-                'shared\ui\themeSync.js'
+                'shared\ui\themeSync.js',
+                'shared\ui\themeTokens.css'
             ) `
             -ForbiddenRelPaths @(
                 'assets\panel-dark.png',
                 'assets\panel-light.png',
+                'scripts',
                 'shared\test',
                 'shared\tests'
             ) `
             -ThrowOnFailure
         Assert-True $valid 'Installed layout from unpacked zip is valid'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $installedFromZip 'scripts'))) 'No scripts/ in zip-installed plugin'
+
+        $global:LASTEXITCODE = 0
+        & $docsCheckScript -RepoRoot $installedFromZip -CheckRelativeLinksOnly -Quiet
+        Assert-Equal ([int]$LASTEXITCODE) 0 'Zip-installed bundle relative Markdown links are valid'
 
         # Confirm standalone installed main.mjs imports cleanly and classic-UI bundle compiles with source parity
         $nodeExe = Resolve-AgyNodeCommand -AllowSystemNodeFallback

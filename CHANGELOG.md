@@ -14,8 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Split the sidecar backend into `stateStore.mjs`, `uiApi.mjs`, and `main.mjs`, exporting `startSidecar(options)` with clean shutdown handling and cooperative scan cancellation.
 - Extracted zero-dependency device sorting comparators, sort rule normalization, and UTF-8 byte-length location validation into `sidecars/scanner/ui/deviceRules.js`, shared across both the Node scanner and the browser UI bundle with preserved named re-exports.
 - Rendered the `#panel-version` badge dynamically in the panel header alongside `Cache-Control: no-store` response headers on static UI assets.
+- Added a reproducible dark/light panel screenshot capture pipeline and zero-mutation verification check integrated into the programmatic test suite.
 
 ### Changed
+- Refactored `styles.css` to consume shared `themeTokens.css` design tokens and fixed the dark-theme error color fallback.
 - Converted `/api/state` from GET to POST, renamed `etag` to `revision`, and replaced fixed-interval client polling with bounded long-poll state updates.
 - Split `sidecars/scanner/app.js` into modular browser UI files under `sidecars/scanner/ui/` consuming shared sidecarClient, themeSync, and twoClickArm utilities, and adopted `createClassicUiBundleServer` via shared `registerClassicUiRoutes` for `plugin://` compatibility and automatic cache-busted asset versioning.
 - Standardized two-click arming CSS class to `.armed` across `styles.css`, `ui/render.js`, and browser tests, and renamed panel screenshots to `assets/panel-dark.png` and `assets/panel-light.png`.

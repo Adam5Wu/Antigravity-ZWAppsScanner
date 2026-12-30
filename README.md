@@ -43,7 +43,7 @@ Pass `-LinkSource` during active development to point `sidecar.json` directly at
 
 ### Side Panel
 
-Open **ZW Appliances** from the Antigravity Auxiliary Side Pane `+` menu or ask an agent to open it.
+Open **ZW Appliances** (`sidecar://esp-zw-app-scanner/scanner/`) from the Antigravity Auxiliary Side Pane `+` menu or ask an agent to open it.
 
 | Control | Behavior |
 | :--- | :--- |
@@ -72,13 +72,13 @@ node sidecars/scanner/scanner.mjs 192.168.1.32-127
 
 ## Testing
 
-Run the programmatic verification suite (Windows PowerShell 5.1) in parallel mode by default, including headless Chromium UI checks (`BrowserUi`):
+Run the programmatic verification suite (Windows PowerShell 5.1) in parallel mode by default, including headless Chromium UI checks (`BrowserUi` and `ScreenshotCheck`):
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\Run-ProgrammaticChecks.ps1
 ```
 
-Worker concurrency defaults to CPU/SMT-aware detection (`-MaxWorkers 0`) and honors explicit `-MaxWorkers N` or `AGY_TEST_MAX_WORKERS`. Supported flags include `-Only`, `-Order` (shuffle, reverse, or canonical), `-OrderSeed`, `-NoRamTemp`, `-JsonReport`, and `-QuietPass`. Reserve `-CiOnly` for GitHub Actions CI (`windows-latest`), and reserve `-Sequential` (alias `-Serial`) strictly for failure triage or reproduction. Sub-suites target 60s in parallel (45s isolated during optimization) within a 180s soft total budget exempted above 85% parallel utilization; see [TESTING_STANDARDS.md](shared/TESTING_STANDARDS.md).
+Worker concurrency defaults to CPU/SMT-aware detection (`-MaxWorkers 0`) and supports `-Only`, `-Order`, `-OrderSeed`, `-NoRamTemp`, `-JsonReport`, `-QuietPass`, `-CiOnly` (for `windows-latest` CI), and `-Sequential` (for failure triage). For suite budgets and verification policy, see [TESTING_STANDARDS.md](https://github.com/Adam5Wu/Antigravity-PluginCommon/blob/main/TESTING_STANDARDS.md).
 
 ## Troubleshooting
 

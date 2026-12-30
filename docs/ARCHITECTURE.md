@@ -7,10 +7,10 @@ Antigravity-ZWAppsScanner combines a Node.js discovery engine, an Antigravity si
 | Path | Responsibility |
 | :--- | :--- |
 | [plugin.json](../plugin.json) | Antigravity plugin manifest declaring metadata and sidecar discovery. |
-| [Register-Plugin.ps1](../Register-Plugin.ps1) | Windows installer and updater delegating bundle mirroring, manifest rewriting, and layout validation to [Mirror-PluginFiles.ps1](../shared/ps/Mirror-PluginFiles.ps1). |
+| `Register-Plugin.ps1` | Windows installer and updater delegating bundle mirroring, manifest rewriting, and layout validation to `shared/ps/Mirror-PluginFiles.ps1`. |
 | [sidecars/scanner/scanner.mjs](../sidecars/scanner/scanner.mjs) | Zero-dependency subnet prober, firmware fingerprinter, sorter, reboot coordinator, and standalone CLI tool. |
 | [sidecars/scanner/stateStore.mjs](../sidecars/scanner/stateStore.mjs) | Persisted inventory management, atomic `state.json` writes, revision tracking, and long-poll waiter coordination. |
-| [sidecars/scanner/uiApi.mjs](../sidecars/scanner/uiApi.mjs) | Classic UI bundle serving via `registerClassicUiRoutes`, payload validation, and authenticated POST-only API route registration. |
+| [sidecars/scanner/uiApi.mjs](../sidecars/scanner/uiApi.mjs) | Classic UI bundle serving via `registerClassicUiRoutes` (prepending [themeTokens.css](../shared/ui/themeTokens.css) before `styles.css`), payload validation, and authenticated POST-only API route registration. |
 | [sidecars/scanner/main.mjs](../sidecars/scanner/main.mjs) | Sidecar bootstrap (`startSidecar`), scan/refresh/reboot orchestration, and lifecycle hooks via [sidecarBootstrap.mjs](../shared/js/sidecarBootstrap.mjs). |
 | [sidecars/scanner/app.js](../sidecars/scanner/app.js) | Browser module entrypoint wiring DOM events, visibility observers, and the state long-poll loop. |
 | [sidecars/scanner/ui/api.js](../sidecars/scanner/ui/api.js) | Client wrapper delegating fetch/theme sync to [sidecarClient.js](../shared/ui/sidecarClient.js) and [themeSync.js](../shared/ui/themeSync.js), plus range helpers and re-exported location validation. |
@@ -40,4 +40,4 @@ flowchart LR
 
 ## Shared Infrastructure and Standalone Packaging
 
-During development, the repository mounts `Antigravity-PluginCommon` as the `shared/` git submodule. Release archives built with [Build-PluginRelease.ps1](../shared/ps/Build-PluginRelease.ps1) flatten only required runtime helpers from `shared/` into the archive, and [Register-Plugin.ps1](../Register-Plugin.ps1) copies those helpers into the target plugin folder so installed plugins remain self-contained without git or submodule access.
+During development, the repository mounts `Antigravity-PluginCommon` as the `shared/` git submodule. Release archives built with `shared/ps/Build-PluginRelease.ps1` flatten only required runtime helpers from `shared/` into the archive, and `Register-Plugin.ps1` copies those helpers into the target plugin folder so installed plugins remain self-contained without git or submodule access.

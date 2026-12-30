@@ -1,47 +1,38 @@
 /*
  * ZW Appliances Auxiliary Side Pane Styles.
- * Syncs automatically with Antigravity light & dark themes via preload.js CSS variables.
+ * Shared base tokens (`--agy-*`) are prepended from shared/ui/themeTokens.css.
  */
 :root {
-  color-scheme: light;
-  --zw-bg: var(--background, #f7f7f8);
-  --zw-card: var(--card, #ffffff);
-  --zw-fg: var(--foreground, #1d1f21);
-  --zw-fg-2: var(--secondary-foreground, #3d4348);
-  --zw-fg-muted: var(--muted-foreground, #616b74);
-  --zw-fg-faint: var(--placeholder, #949ea7);
-  --zw-border: var(--border, rgba(0, 0, 0, 0.1));
-  --zw-card-border: var(--card-border, rgba(0, 0, 0, 0.11));
-  --zw-primary: var(--primary, #007acc);
-  --zw-primary-fg: var(--primary-foreground, #ffffff);
-  --zw-error: var(--error, #cb3d3d);
+  --zw-bg: var(--agy-bg);
+  --zw-card: var(--agy-surface);
+  --zw-fg: var(--agy-fg);
+  --zw-fg-2: var(--agy-fg-2);
+  --zw-fg-muted: var(--agy-fg-muted);
+  --zw-fg-faint: var(--agy-fg-faint);
+  --zw-border: var(--agy-border);
+  --zw-card-border: var(--agy-card-border);
+  --zw-primary: var(--agy-primary);
+  --zw-primary-fg: var(--agy-primary-fg);
+  --zw-error: var(--agy-error);
   --zw-success: #2e9e5b;
   --zw-warning: #c88719;
   --zw-warning-bg: rgba(200, 135, 25, 0.14);
   --zw-pin: #dc4c3e;
 
-  --zw-hover: color-mix(in srgb, var(--zw-fg) 5%, transparent);
-  --zw-field: color-mix(in srgb, var(--zw-fg) 4.5%, transparent);
-  --zw-badge-bg: color-mix(in srgb, var(--zw-fg) 7%, transparent);
-  --zw-ring: color-mix(in srgb, var(--zw-primary) 65%, transparent);
+  --zw-hover: var(--agy-hover);
+  --zw-field: var(--agy-field);
+  --zw-badge-bg: var(--agy-badge-bg);
+  --zw-ring: var(--agy-ring);
 
-  --zw-font: var(--font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
-  --zw-mono: var(--editor-font-family, ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace);
-
-  --r-sm: 4px;
-  --r-md: 6px;
-  --r-lg: 8px;
+  --zw-font: var(--agy-font);
+  --zw-mono: var(--agy-mono);
 }
 
 :root[data-theme="dark"] {
-  color-scheme: dark;
   --zw-success: #4ade80;
   --zw-warning: #f59e0b;
   --zw-warning-bg: rgba(245, 158, 11, 0.18);
   --zw-pin: #f87171;
-  --zw-hover: color-mix(in srgb, var(--zw-fg) 7%, transparent);
-  --zw-field: color-mix(in srgb, var(--zw-fg) 7%, transparent);
-  --zw-badge-bg: color-mix(in srgb, var(--zw-fg) 10%, transparent);
 }
 
 * {
@@ -57,10 +48,6 @@ html, body {
   font-size: 13px;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
-}
-
-.hidden {
-  display: none !important;
 }
 
 button, input, select {

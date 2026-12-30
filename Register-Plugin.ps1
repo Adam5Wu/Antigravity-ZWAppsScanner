@@ -98,7 +98,8 @@ if (-not $LinkSource) {
         'shared\js\classicUiBundle.mjs',
         'shared\ui\twoClickArm.js',
         'shared\ui\sidecarClient.js',
-        'shared\ui\themeSync.js'
+        'shared\ui\themeSync.js',
+        'shared\ui\themeTokens.css'
     )
     $bundleFiles = $baseBundleFiles + $sidecarBundleFiles
     $mirrorDirs += 'sidecars\scanner\ui'

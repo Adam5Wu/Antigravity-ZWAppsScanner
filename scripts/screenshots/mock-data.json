@@ -1,0 +1,121 @@
+{
+  "version": 2,
+  "scanConfig": {
+    "prefix": "192.168.1",
+    "start": 32,
+    "end": 127
+  },
+  "sortRules": [
+    {
+      "key": "app",
+      "dir": "asc"
+    },
+    {
+      "key": "location",
+      "dir": "asc"
+    }
+  ],
+  "lastScanAt": "2026-11-15T18:42:15",
+  "lastScanDurationMs": 1400,
+  "nicknames": {
+    "192.168.1.92": "Garage Sensor",
+    "192.168.1.74": "Nightstand Lamp",
+    "192.168.1.42": "Desk Lamp",
+    "192.168.1.118": "Hallway Light"
+  },
+  "macNicknames": {
+    "AA:BB:CC:11:22:92": "Garage Sensor",
+    "AA:BB:CC:11:22:74": "Nightstand Lamp",
+    "AA:BB:CC:11:22:42": "Desk Lamp",
+    "AA:BB:CC:11:22:B8": "Hallway Light"
+  },
+  "knownDevices": {
+    "192.168.1.58": {
+      "isZw": true,
+      "ip": "192.168.1.58",
+      "online": true,
+      "supportsDiscover": true,
+      "mac": "AA:BB:CC:11:22:58",
+      "hostname": "ESPClock-8F3A1C",
+      "location": "",
+      "project": "ESPClockMovementMod",
+      "version": "1.1.2",
+      "buildTime": "Nov 14 2026 21:14:05",
+      "runningSlot": 0,
+      "bootSerial": "9F8E7D6C",
+      "latencyMs": 21,
+      "lastSeenAt": "2026-11-15T18:42:15.000Z"
+    },
+    "192.168.1.92": {
+      "isZw": true,
+      "ip": "192.168.1.92",
+      "online": false,
+      "supportsDiscover": true,
+      "mac": "AA:BB:CC:11:22:92",
+      "hostname": "esp-garage-92",
+      "location": "Garage",
+      "project": "ESPZWApplianceT2",
+      "version": "1.1.11",
+      "buildTime": "Nov 12 2026 16:05:44",
+      "runningSlot": 0,
+      "bootSerial": "22334455",
+      "latencyMs": null,
+      "lastSeenAt": "2026-11-15T18:40:00.000Z"
+    },
+    "192.168.1.74": {
+      "isZw": true,
+      "ip": "192.168.1.74",
+      "online": true,
+      "supportsDiscover": true,
+      "mac": "AA:BB:CC:11:22:74",
+      "hostname": "twilight-74",
+      "location": "Bedroom",
+      "project": "TWiLight",
+      "version": "1.2.1",
+      "buildTime": "Nov 15 2026 18:30:12",
+      "runningSlot": 0,
+      "bootSerial": "778899AA",
+      "latencyMs": 16,
+      "lastSeenAt": "2026-11-15T18:42:15.000Z"
+    },
+    "192.168.1.42": {
+      "isZw": true,
+      "ip": "192.168.1.42",
+      "online": true,
+      "supportsDiscover": true,
+      "mac": "AA:BB:CC:11:22:42",
+      "hostname": "twilight-42",
+      "location": "Office Desk",
+      "project": "TWiLight",
+      "version": "1.2.1",
+      "buildTime": "Nov 15 2026 18:30:12",
+      "runningSlot": 1,
+      "bootSerial": "44556677",
+      "latencyMs": 14,
+      "lastSeenAt": "2026-11-15T18:42:15.000Z"
+    },
+    "192.168.1.118": {
+      "isZw": true,
+      "ip": "192.168.1.118",
+      "online": true,
+      "supportsDiscover": false,
+      "mac": "AA:BB:CC:11:22:B8",
+      "hostname": "twilight-118",
+      "location": "",
+      "project": "TWiLight",
+      "version": "1.1.0",
+      "buildTime": "Sep 19 2026 20:11:40",
+      "runningSlot": 0,
+      "bootSerial": "BBCCDDEE",
+      "latencyMs": 29,
+      "lastSeenAt": "2026-11-15T18:42:15.000Z"
+    }
+  },
+  "lastScanIps": [
+    "192.168.1.42",
+    "192.168.1.58",
+    "192.168.1.74",
+    "192.168.1.92",
+    "192.168.1.118"
+  ]
+}
