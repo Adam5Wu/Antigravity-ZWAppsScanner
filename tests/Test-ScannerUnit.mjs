@@ -3,9 +3,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-
-import { isEntrypoint } from '../shared/js/sidecarBootstrap.mjs';
 import { registerOrderedTests } from '../shared/test/orderGuard.mjs';
 import {
   buildTargetIps,
@@ -13,12 +10,28 @@ import {
   isValidMac,
   isValidPrefix,
   normalizeScanConfig,
-  normalizeSortRules,
   parseRangeExpression,
   scanIps,
+} from '../sidecars/scanner/scanner.mjs';
+import {
+  compareDevices,
+  compareIps,
+  compareVersionsDesc,
+  ipToSortableInt,
+  normalizeSortRules,
+  parseBuildTimestamp,
   sortDevices,
   validateLocation,
-} from '../sidecars/scanner/scanner.mjs';
+} from '../sidecars/scanner/ui/deviceRules.js';
+import {
+  createStateStore,
+  loadPersistedState,
+  resolveScannerDataDir,
+} from '../sidecars/scanner/stateStore.mjs';
+import {
+  validateOpenPath,
+  validateScanConfigInput,
+} from '../sidecars/scanner/uiApi.mjs';
 import {
   buildSortBarHtml,
   nextUnusedSortKey,
@@ -108,24 +121,269 @@ const unitTestCases = [
     },
   },
   {
-    name: 'isEntrypoint checks case sensitivity per platform (POSIX vs Windows)',
+    name: 'deviceRules.js exports: ipToSortableInt, compareIps, normalizeSortRules, parseBuildTimestamp, compareVersionsDesc, compareDevices, sortDevices, validateLocation',
     fn: () => {
-      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zw_entry_'));
-      try {
-        const fileUpper = path.join(tmpDir, 'Scanner.mjs');
-        fs.writeFileSync(fileUpper, 'export {};\n');
-        const urlWithQuery = `${pathToFileURL(fileUpper).href}?v=123`;
-        const diffCase = path.join(tmpDir, 'scanner.mjs');
+      // 1. ipToSortableInt & compareIps
+      assert.equal(ipToSortableInt('0.0.0.0'), 0);
+      assert.equal(ipToSortableInt('255.255.255.255'), 0xFFFFFFFF);
+      assert.equal(ipToSortableInt('invalid'), 0);
+      assert.ok(ipToSortableInt('192.168.1.10') > ipToSortableInt('10.0.0.1'));
+      assert.ok(compareIps('192.168.1.2', '192.168.1.10') < 0);
+      assert.ok(compareIps('192.168.1.20', '192.168.1.10') > 0);
+      assert.equal(compareIps('192.168.1.10', '192.168.1.10'), 0);
 
-        assert.equal(isEntrypoint(urlWithQuery, fileUpper), true);
-        if (process.platform === 'win32') {
-          assert.equal(isEntrypoint(urlWithQuery, diffCase), true);
-        } else {
-          assert.equal(isEntrypoint(urlWithQuery, diffCase), false);
-        }
+      // 2. normalizeSortRules (fallback, deduplication, dir normalization, 3-rule cap)
+      assert.deepEqual(normalizeSortRules(null), [{ key: 'ip', dir: 'asc' }]);
+      assert.deepEqual(normalizeSortRules([{ key: 'bogus', dir: 'desc' }]), [{ key: 'ip', dir: 'asc' }]);
+      assert.deepEqual(
+        normalizeSortRules([
+          { key: '  NAME ', dir: 'DESC' },
+          { key: 'name', dir: 'asc' },
+          { key: 'location', dir: 'invalid' },
+          { key: 'hostname', dir: 'desc' },
+          { key: 'ip', dir: 'asc' },
+        ]),
+        [
+          { key: 'name', dir: 'desc' },
+          { key: 'location', dir: 'asc' },
+          { key: 'hostname', dir: 'desc' },
+        ]
+      );
+
+      // 3. parseBuildTimestamp (C __DATE__ __TIME__, ISO, invalid)
+      assert.equal(parseBuildTimestamp('Jul 14 2025 22:08:26'), Date.UTC(2025, 6, 14, 22, 8, 26));
+      assert.equal(parseBuildTimestamp('Nov  5 2026 08:01:02'), Date.UTC(2026, 10, 5, 8, 1, 2));
+      assert.equal(parseBuildTimestamp('2026-12-20T10:00:00Z'), Date.UTC(2026, 11, 20, 10, 0, 0));
+      assert.equal(parseBuildTimestamp(''), null);
+      assert.equal(parseBuildTimestamp('not-a-timestamp'), null);
+
+      // 4. compareVersionsDesc (pre-release vs release, v-prefix, empty last)
+      assert.ok(compareVersionsDesc('2.0.0', '2.0.0-rc.1') < 0);
+      assert.ok(compareVersionsDesc('2.0.0-rc.1', '2.0.0') > 0);
+      assert.equal(compareVersionsDesc('v1.2.0', 'V1.2.0'), 0);
+      assert.ok(compareVersionsDesc('v1.10.0', '1.2.0') < 0);
+      assert.ok(compareVersionsDesc('0.1.0', '') < 0);
+      assert.ok(compareVersionsDesc('', '0.1.0') > 0);
+      assert.equal(compareVersionsDesc('', ''), 0);
+
+      // 5. compareDevices: all 6 sort keys, desc, and IP tie-breaker
+      const devA = { ip: '192.168.1.20', nickname: 'Alpha', hostname: 'host-z', location: 'Attic', project: 'AppB', version: '1.0.0', buildTime: 'Nov 01 2026 10:00:00' };
+      const devB = { ip: '192.168.1.10', nickname: 'Beta', hostname: 'host-a', location: 'Basement', project: 'AppA', version: '2.0.0', buildTime: 'Nov 10 2026 10:00:00' };
+      assert.ok(compareDevices(devB, devA, [{ key: 'ip', dir: 'asc' }]) < 0);
+      assert.ok(compareDevices(devB, devA, [{ key: 'ip', dir: 'desc' }]) > 0);
+      assert.ok(compareDevices(devA, devB, [{ key: 'name', dir: 'asc' }]) < 0);
+      assert.ok(compareDevices(devA, devB, [{ key: 'name', dir: 'desc' }]) > 0);
+      assert.ok(compareDevices(devA, devB, [{ key: 'nickname', dir: 'asc' }]) < 0);
+      assert.ok(compareDevices(devB, devA, [{ key: 'hostname', dir: 'asc' }]) < 0);
+      assert.ok(compareDevices(devA, devB, [{ key: 'location', dir: 'asc' }]) < 0);
+      assert.ok(compareDevices(devB, devA, [{ key: 'app', dir: 'asc' }]) < 0);
+      assert.ok(compareDevices(devB, devA, [{ key: 'app', dir: 'desc' }]) > 0);
+      // Same location & empty nicknames -> tie-break by ascending IP
+      assert.ok(
+        compareDevices(
+          { ip: '192.168.1.20', location: 'Lab' },
+          { ip: '192.168.1.10', location: 'Lab' },
+          [{ key: 'location', dir: 'asc' }]
+        ) > 0
+      );
+
+      // 6. sortDevices: non-mutating copy + 3-rule cap drops 4th rule in favor of IP tie-breaker
+      assert.deepEqual(sortDevices(null), []);
+      const unsorted = [
+        { ip: '192.168.1.30', location: 'Lab', project: 'P', version: '1.0.0', nickname: 'Same', hostname: 'h1' },
+        { ip: '192.168.1.10', location: 'Lab', project: 'P', version: '1.0.0', nickname: 'Same', hostname: 'h2' },
+      ];
+      const rules4 = [
+        { key: 'location', dir: 'asc' },
+        { key: 'app', dir: 'asc' },
+        { key: 'nickname', dir: 'asc' },
+        { key: 'hostname', dir: 'desc' }, // 4th rule dropped by 3-rule cap
+      ];
+      const sorted = sortDevices(unsorted, rules4);
+      assert.deepEqual(sorted.map((d) => d.ip), ['192.168.1.10', '192.168.1.30']);
+      assert.deepEqual(unsorted.map((d) => d.ip), ['192.168.1.30', '192.168.1.10']);
+
+      // 7. validateLocation: non-string, control chars, multi-byte UTF-8 >64 bytes
+      assert.ok(validateLocation(null));
+      assert.ok(validateLocation(123));
+      assert.ok(validateLocation('bad\x00loc'));
+      assert.ok(validateLocation('bad\x7Floc'));
+      assert.equal(validateLocation('a'.repeat(64)), null);
+      assert.ok(validateLocation('a'.repeat(65)));
+      assert.equal(validateLocation('é'.repeat(32)), null); // 64 UTF-8 bytes
+      assert.ok(validateLocation('é'.repeat(33)));         // 66 UTF-8 bytes
+      assert.equal(validateLocation('🎉'.repeat(16)), null); // 64 UTF-8 bytes
+      assert.ok(validateLocation('🎉'.repeat(17)));         // 68 UTF-8 bytes
+    },
+  },
+  {
+    name: 'stateStore.mjs: corrupt fallback, v1->v2 pruning, macNicknames across IP change, resolveScannerDataDir',
+    fn: () => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zw_state_store_'));
+      try {
+        // 1. resolveScannerDataDir env precedence: explicit dataDir > ZWAPPS_SCANNER_DATA_DIR > ANTIGRAVITY_EXECUTABLE_DATA_DIR > ANTIGRAVITY_APP_DATA_DIR
+        const explicitDir = path.join(tmpDir, 'explicit');
+        const zwEnvDir = path.join(tmpDir, 'zw-env');
+        const exeEnvDir = path.join(tmpDir, 'exe-env');
+        const appEnvDir = path.join(tmpDir, 'app-env');
+
+        assert.equal(
+          resolveScannerDataDir({
+            dataDir: explicitDir,
+            env: {
+              ZWAPPS_SCANNER_DATA_DIR: zwEnvDir,
+              ANTIGRAVITY_EXECUTABLE_DATA_DIR: exeEnvDir,
+              ANTIGRAVITY_APP_DATA_DIR: appEnvDir,
+            },
+          }),
+          path.resolve(explicitDir)
+        );
+        assert.equal(
+          resolveScannerDataDir({
+            env: {
+              ZWAPPS_SCANNER_DATA_DIR: zwEnvDir,
+              ANTIGRAVITY_EXECUTABLE_DATA_DIR: exeEnvDir,
+              ANTIGRAVITY_APP_DATA_DIR: appEnvDir,
+            },
+          }),
+          path.resolve(zwEnvDir)
+        );
+        assert.equal(
+          resolveScannerDataDir({
+            env: {
+              ANTIGRAVITY_EXECUTABLE_DATA_DIR: exeEnvDir,
+              ANTIGRAVITY_APP_DATA_DIR: appEnvDir,
+            },
+          }),
+          path.resolve(exeEnvDir)
+        );
+        assert.equal(
+          resolveScannerDataDir({
+            env: {
+              ANTIGRAVITY_APP_DATA_DIR: appEnvDir,
+            },
+          }),
+          path.join(path.resolve(appEnvDir), 'sidecar_data', 'esp-zw-app-scanner', 'scanner', 'data')
+        );
+
+        // 2. Corrupt state.json fallback
+        const corruptFile = path.join(tmpDir, 'corrupt-state.json');
+        fs.writeFileSync(corruptFile, '{not valid json!!!', 'utf-8');
+        const detectStub = () => ({ prefix: '10.1.2', start: 1, end: 254 });
+        const corruptLoaded = loadPersistedState(corruptFile, detectStub);
+        assert.equal(corruptLoaded.version, 2);
+        assert.deepEqual(corruptLoaded.scanConfig, { prefix: '10.1.2', start: 1, end: 254 });
+        assert.deepEqual(corruptLoaded.knownDevices, {});
+        assert.deepEqual(corruptLoaded.macNicknames, {});
+
+        // 3. v1 -> v2 legacy field pruning (nextBootPending, nextProject, nextVersion)
+        const legacyFile = path.join(tmpDir, 'legacy-state.json');
+        fs.writeFileSync(
+          legacyFile,
+          JSON.stringify({
+            version: 1,
+            scanConfig: { prefix: '192.168.50', start: 5, end: 25 },
+            knownDevices: {
+              '192.168.50.10': {
+                ip: '192.168.50.10',
+                mac: 'aa:bb:cc:dd:ee:01',
+                hostname: 'zw-old',
+                location: 'Hall',
+                supportsDiscover: 1,
+                nextBootPending: true,
+                nextProject: 'LegacyProj',
+                nextVersion: '9.9.9',
+              },
+            },
+          }),
+          'utf-8'
+        );
+        const migrated = loadPersistedState(legacyFile, detectStub);
+        assert.equal(migrated.version, 2);
+        const migratedDev = migrated.knownDevices['192.168.50.10'];
+        assert.equal(migratedDev.mac, 'AA:BB:CC:DD:EE:01');
+        assert.equal(migratedDev.supportsDiscover, true);
+        assert.equal('nextBootPending' in migratedDev, false);
+        assert.equal('nextProject' in migratedDev, false);
+        assert.equal('nextVersion' in migratedDev, false);
+
+        // 4. macNicknames persistence across IP changes
+        const storeDir = path.join(tmpDir, 'store');
+        const store = createStateStore({ dataDir: storeDir, detectDefaultScanConfigFn: detectStub });
+        store.upsertKnownDevice({
+          ip: '10.1.2.10',
+          mac: 'AA:BB:CC:DD:EE:77',
+          online: true,
+          hostname: 'node-a',
+        });
+        store.addScanIp('10.1.2.10');
+        store.updateNickname('10.1.2.10', 'Kitchen Heater');
+        assert.equal(store.persisted.macNicknames['AA:BB:CC:DD:EE:77'], 'Kitchen Heater');
+
+        // Same MAC moves to new IP
+        store.upsertKnownDevice({
+          ip: '10.1.2.55',
+          mac: 'AA:BB:CC:DD:EE:77',
+          online: true,
+          hostname: 'node-a',
+        });
+        store.addScanIp('10.1.2.55');
+        store.savePersistedState();
+
+        assert.equal(store.persisted.knownDevices['10.1.2.10'], undefined);
+        assert.equal(store.persisted.nicknames['10.1.2.10'], undefined);
+        assert.equal(store.persisted.nicknames['10.1.2.55'], 'Kitchen Heater');
+        assert.equal(store.persisted.macNicknames['AA:BB:CC:DD:EE:77'], 'Kitchen Heater');
+
+        const reloaded = loadPersistedState(store.stateFile, detectStub);
+        assert.equal(reloaded.nicknames['10.1.2.55'], 'Kitchen Heater');
+        assert.equal(reloaded.macNicknames['AA:BB:CC:DD:EE:77'], 'Kitchen Heater');
       } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }
+    },
+  },
+  {
+    name: 'uiApi.mjs validation: validateOpenPath and validateScanConfigInput',
+    fn: () => {
+      // validateOpenPath
+      assert.deepEqual(validateOpenPath(undefined), { ok: true, path: '/' });
+      assert.deepEqual(validateOpenPath(null), { ok: true, path: '/' });
+      assert.deepEqual(validateOpenPath('   '), { ok: true, path: '/' });
+      assert.deepEqual(validateOpenPath(' /config/ '), { ok: true, path: '/config/' });
+      assert.equal(validateOpenPath(123).ok, false);
+      assert.equal(validateOpenPath({}).ok, false);
+      assert.equal(validateOpenPath(`/${'a'.repeat(256)}`).ok, false);
+      assert.equal(validateOpenPath('//evil.example/').ok, false);
+      assert.equal(validateOpenPath('/a//b').ok, false);
+      assert.equal(validateOpenPath('/a b').ok, false);
+      assert.equal(validateOpenPath('/../secret').ok, false);
+      assert.equal(validateOpenPath('config').ok, false);
+
+      // validateScanConfigInput
+      const fallback = { prefix: '192.168.1', start: 1, end: 254 };
+      assert.equal(validateScanConfigInput(null, fallback).code, 'INVALID_PAYLOAD');
+      assert.equal(validateScanConfigInput('bad', fallback).code, 'INVALID_PAYLOAD');
+      assert.equal(validateScanConfigInput(123, fallback).code, 'INVALID_PAYLOAD');
+      assert.equal(validateScanConfigInput([], fallback).code, 'INVALID_PAYLOAD');
+
+      assert.deepEqual(validateScanConfigInput(undefined, fallback, { requireInput: false }), {
+        ok: true,
+        scanConfig: fallback,
+      });
+      assert.deepEqual(validateScanConfigInput({}, fallback, { requireInput: false }), {
+        ok: true,
+        scanConfig: fallback,
+      });
+      assert.equal(validateScanConfigInput({}, fallback, { requireInput: true }).code, 'INVALID_SCAN_CONFIG');
+      assert.deepEqual(validateScanConfigInput({ prefix: '10.0.0', start: 20, end: 10 }, fallback), {
+        ok: true,
+        scanConfig: { prefix: '10.0.0', start: 10, end: 20 },
+      });
+      assert.deepEqual(validateScanConfigInput({ range: '172.16.0.5-15' }, fallback), {
+        ok: true,
+        scanConfig: { prefix: '172.16.0', start: 5, end: 15 },
+      });
     },
   },
   {

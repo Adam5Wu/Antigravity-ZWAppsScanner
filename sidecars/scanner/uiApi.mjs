@@ -142,12 +142,6 @@ export function validateOpenPath(rawPath) {
   return { ok: true, path: trimmed };
 }
 
-export function createStaticAssetMap({ scannerDir }) {
-  return {
-    '/styles.css': [join(scannerDir, 'styles.css'), 'text/css; charset=utf-8'],
-  };
-}
-
 export function registerScannerRoutes(
   app,
   {

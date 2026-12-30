@@ -15,48 +15,11 @@ $buildReleaseScript = Join-Path $repoRoot 'shared\ps\Build-PluginRelease.ps1'
 . (Join-Path $repoRoot 'shared\ps\SafeDelete.ps1')
 . (Join-Path $repoRoot 'shared\ps\Mirror-PluginFiles.ps1')
 . (Join-Path $repoRoot 'shared\test\TestCliResolvers.ps1')
-. (Join-Path $repoRoot 'shared\test\TestOrder.ps1')
+. (Join-Path $repoRoot 'shared\test\TestAssertions.ps1')
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-$script:Passed = 0
-$script:Failed = 0
-$script:RegisteredCases = New-Object System.Collections.Generic.List[object]
-
-function Assert-True {
-    param([bool]$Condition, [string]$Message)
-    if (-not $Condition) {
-        throw "Assertion failed: $Message"
-    }
-}
-
-function Assert-Equal {
-    param($Actual, $Expected, [string]$Message)
-    if ($Actual -ne $Expected) {
-        throw "Assertion failed ($Message): expected '$Expected', got '$Actual'."
-    }
-}
-
-function Register-TestCase {
-    param([string]$Name, [scriptblock]$Body)
-    $script:RegisteredCases.Add([pscustomobject]@{
-        Name = $Name
-        Body = $Body
-    })
-}
-
-function Invoke-TestCase {
-    param([string]$Name, [scriptblock]$Body)
-    try {
-        & $Body
-        $script:Passed++
-        Write-Host ("  [PASS] {0}" -f $Name) -ForegroundColor Green
-    }
-    catch {
-        $script:Failed++
-        Write-Host ("  [FAIL] {0}: {1}" -f $Name, $_.Exception.Message) -ForegroundColor Red
-    }
-}
+Initialize-TestSuiteState
 
 $tempRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('zw_reg_test_' + [Guid]::NewGuid().ToString('N'))
 [void][System.IO.Directory]::CreateDirectory($tempRoot)
@@ -175,6 +138,37 @@ try {
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $dest 'shared\js\sidecarBootstrap.mjs'))) 'Copied shared/ pruned when linked'
     }
 
+    Register-TestCase 'Register-Plugin: Assert-SafePluginRoot refuses non-empty foreign dir without -Force and accepts -Force' {
+        $dest = Join-Path $tempRoot 'reg_foreign'
+        [void][System.IO.Directory]::CreateDirectory($dest)
+        $foreignMarker = Join-Path $dest 'foreign-marker.txt'
+        $foreignManifest = Join-Path $dest 'plugin.json'
+        $foreignAsset = Join-Path $dest 'assets\foreign-asset.txt'
+        [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $foreignAsset))
+        [System.IO.File]::WriteAllText($foreignMarker, 'keep-foreign', $utf8Strict)
+        [System.IO.File]::WriteAllText($foreignAsset, 'stale-foreign-asset', $utf8Strict)
+        [System.IO.File]::WriteAllText($foreignManifest, '{"name":"some-other-plugin","version":"1.0.0"}', $utf8Strict)
+
+        Assert-Throws -Body {
+            Assert-SafePluginRoot -PluginRoot $dest -ExpectedPluginId 'esp-zw-app-scanner'
+        } -ExpectedPattern 'Refusing to modify|Pass -Force' -Message 'Assert-SafePluginRoot refuses non-empty foreign dir without -Force'
+
+        Assert-Throws -Body {
+            & $registerScript -PluginRoot $dest
+        } -ExpectedPattern 'Refusing to modify|Pass -Force' -Message 'Register-Plugin refuses non-empty foreign dir without -Force'
+
+        Assert-True ([System.IO.File]::Exists($foreignMarker)) 'Foreign marker preserved after refusal'
+        Assert-True ([System.IO.File]::Exists($foreignAsset)) 'Foreign asset preserved after refusal'
+
+        Assert-SafePluginRoot -PluginRoot $dest -ExpectedPluginId 'esp-zw-app-scanner' -AllowForce
+        & $registerScript -PluginRoot $dest -Force
+
+        $installedManifest = ([System.IO.File]::ReadAllText((Join-Path $dest 'plugin.json'), $utf8Strict)) | ConvertFrom-Json
+        Assert-Equal $installedManifest.name 'esp-zw-app-scanner' 'Plugin manifest updated when -Force supplied'
+        Assert-True (-not (Test-Path -LiteralPath $foreignAsset)) 'Stale foreign asset pruned under -Force'
+        Assert-True ([System.IO.File]::Exists((Join-Path $dest 'sidecars\scanner\main.mjs'))) 'Self-contained main.mjs installed under -Force'
+    }
+
     Register-TestCase 'Release Zip: Build-PluginRelease + unpack without git + isolated Register-Plugin + import check' {
         $zipWork = Join-Path $tempRoot 'reg_zip'
         $distDir = Join-Path $zipWork 'dist'
@@ -238,26 +232,81 @@ try {
             -ThrowOnFailure
         Assert-True $valid 'Installed layout from unpacked zip is valid'
 
-        # Confirm the standalone installed sidecar module imports cleanly with zero repo references
+        # Confirm standalone installed main.mjs imports cleanly and classic-UI bundle compiles with source parity
         $nodeExe = Resolve-AgyNodeCommand -AllowSystemNodeFallback
-        $installedMainUri = ([System.Uri](Join-Path $installedFromZip 'sidecars\scanner\main.mjs')).AbsoluteUri
-        $prevEap = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        try {
-            $global:LASTEXITCODE = 0
-            $nodeOut = & $nodeExe --input-type=module -e "const m = await import('$installedMainUri'); if (typeof m.startSidecar !== 'function') process.exit(2);" 2>&1
-            $nodeEc = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 0 }
+        $launch = Resolve-NodeLaunchSpec -NodePath $nodeExe
+        $smokeScript = @'
+import path from 'node:path';
+import vm from 'node:vm';
+import { pathToFileURL } from 'node:url';
+
+const installedRoot = process.env.ZW_SMOKE_INSTALLED_ROOT;
+const sourceRoot = process.env.ZW_SMOKE_SOURCE_ROOT;
+const mainPath = path.join(installedRoot, 'sidecars', 'scanner', 'main.mjs');
+const m = await import(pathToFileURL(mainPath).href);
+if (typeof m.startSidecar !== 'function') {
+  console.error('Missing startSidecar export from unpacked main.mjs');
+  process.exit(2);
+}
+
+const installedBundleMod = await import(pathToFileURL(path.join(installedRoot, 'shared', 'js', 'classicUiBundle.mjs')).href);
+const sourceBundleMod = await import(pathToFileURL(path.join(sourceRoot, 'shared', 'js', 'classicUiBundle.mjs')).href);
+
+const installedScannerDir = path.join(installedRoot, 'sidecars', 'scanner');
+const installedSharedUiDir = path.join(installedRoot, 'shared', 'ui');
+const installedBundle = installedBundleMod.buildClassicUiBundle({
+  entryPath: path.join(installedScannerDir, 'app.js'),
+  allowedRoots: [installedScannerDir, installedSharedUiDir],
+});
+if (!installedBundle || typeof installedBundle.code !== 'string' || installedBundle.code.length === 0) {
+  console.error('Installed classic-UI bundle produced empty code');
+  process.exit(3);
+}
+new vm.Script(installedBundle.code, { filename: path.join(installedScannerDir, 'app.js') });
+
+const sourceScannerDir = path.join(sourceRoot, 'sidecars', 'scanner');
+const sourceSharedUiDir = path.join(sourceRoot, 'shared', 'ui');
+const sourceBundle = sourceBundleMod.buildClassicUiBundle({
+  entryPath: path.join(sourceScannerDir, 'app.js'),
+  allowedRoots: [sourceScannerDir, sourceSharedUiDir],
+});
+if (installedBundle.hash !== sourceBundle.hash || installedBundle.code !== sourceBundle.code) {
+  console.error(`Classic-UI bundle parity mismatch: installed=${installedBundle.hash} source=${sourceBundle.hash}`);
+  process.exit(4);
+}
+'@
+        $smokeScriptPath = Join-Path $zipWork 'smoke_check.mjs'
+        [System.IO.File]::WriteAllText($smokeScriptPath, $smokeScript, $utf8Strict)
+
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.CreateNoWindow = $true
+        if ($launch.UseCmd) {
+            $psi.FileName = 'cmd.exe'
+            $psi.Arguments = '/d /c "' + (Join-NativeCommandArgs -Arguments @($launch.CmdPath, $smokeScriptPath)) + '"'
         }
-        finally {
-            $ErrorActionPreference = $prevEap
+        else {
+            $psi.FileName = $launch.FilePath
+            $psi.Arguments = Join-NativeCommandArgs -Arguments @($smokeScriptPath)
         }
-        Assert-Equal $nodeEc 0 ("Standalone installed main.mjs imports cleanly via Node: " + ($nodeOut -join ' '))
+        foreach ($lk in $launch.Env.Keys) {
+            $psi.EnvironmentVariables[$lk] = [string]$launch.Env[$lk]
+        }
+        $psi.EnvironmentVariables['ZW_SMOKE_INSTALLED_ROOT'] = $installedFromZip
+        $psi.EnvironmentVariables['ZW_SMOKE_SOURCE_ROOT'] = $repoRoot
+
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        $stdout = $proc.StandardOutput.ReadToEnd()
+        $stderr = $proc.StandardError.ReadToEnd()
+        $proc.WaitForExit()
+        $nodeEc = $proc.ExitCode
+        $nodeOut = (@($stdout, $stderr) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }) -join "`n"
+        Assert-Equal $nodeEc 0 ("Standalone installed main.mjs and classic-UI bundle parity failed: " + $nodeOut)
     }
 
-    Invoke-OrderedTestCases -Cases @($script:RegisteredCases.ToArray()) -Salt 'Test-Registration' -InvokeCase {
-        param($caseItem)
-        Invoke-TestCase -Name $caseItem.Name -Body $caseItem.Body
-    }
+    Invoke-RegisteredTestCases -Salt 'Test-Registration'
 }
 finally {
     if (Test-Path -LiteralPath $tempRoot) {
@@ -265,8 +314,4 @@ finally {
     }
 }
 
-Write-Host ''
-Write-Host ("Test-Registration.ps1: {0} passed, {1} failed." -f $script:Passed, $script:Failed) -ForegroundColor $(if ($script:Failed -eq 0) { 'Green' } else { 'Red' })
-if ($script:Failed -gt 0) {
-    exit 1
-}
+Complete-TestSuite -SuiteName 'Test-Registration.ps1'

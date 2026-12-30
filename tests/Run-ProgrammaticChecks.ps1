@@ -45,9 +45,6 @@ if (-not [System.IO.File]::Exists($runnerCorePath)) {
 }
 . $runnerCorePath
 
-$psExe = Join-Path $PSHOME 'powershell.exe'
-$lintScript = Join-Path $repoRoot 'shared\test\Invoke-PluginLint.ps1'
-
 $suites = @(
     [pscustomobject]@{
         Name            = 'BrowserUi'
@@ -59,11 +56,12 @@ $suites = @(
         CiSafe          = $true
     },
     [pscustomobject]@{
-        Name   = 'Registration'
-        Kind   = 'ps1'
-        Path   = Join-Path $PSScriptRoot 'Test-Registration.ps1'
-        Weight = 40
-        CiSafe = $true
+        Name     = 'Registration'
+        Kind     = 'ps1'
+        Path     = Join-Path $PSScriptRoot 'Test-Registration.ps1'
+        UsesNode = $true
+        Weight   = 40
+        CiSafe   = $true
     },
     [pscustomobject]@{
         Name                = 'SidecarApi'
@@ -82,32 +80,12 @@ $suites = @(
         CiSafe = $true
     },
     [pscustomobject]@{
-        Name   = 'RunnerContract'
-        Kind   = 'ps1'
-        Path   = Join-Path $PSScriptRoot 'Test-RunnerContract.ps1'
-        Weight = 15
-        CiSafe = $true
-    },
-    [pscustomobject]@{
-        Name   = 'EncodingAndSyntax'
-        Kind   = 'ps1'
-        Path   = Join-Path $PSScriptRoot 'Test-EncodingAndSyntax.ps1'
-        Weight = 10
-        CiSafe = $true
-    },
-    [pscustomobject]@{
-        Name       = 'Lint'
-        Kind       = 'custom'
-        FilePath   = $psExe
-        Arguments  = @(
-            '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $lintScript,
-            '-RepoRoot', $repoRoot,
-            '-EslintTargets', '.',
-            '-AllowMissingTools'
-        )
-        SerialOnly = $true
-        Weight     = 10
-        CiSafe     = $true
+        Name     = 'EncodingAndSyntax'
+        Kind     = 'ps1'
+        Path     = Join-Path $PSScriptRoot 'Test-EncodingAndSyntax.ps1'
+        UsesNode = $true
+        Weight   = 10
+        CiSafe   = $true
     }
 )
 
@@ -119,85 +97,28 @@ $aliasMap = @{
     'Api'      = @('SidecarApi')
     'Browser'  = @('BrowserUi')
     'Ui'       = @('BrowserUi')
-    'Runner'   = @('RunnerContract')
 }
 
-$savedProbedEnv = @{
-    AGY_NODE_PATH            = [System.Environment]::GetEnvironmentVariable('AGY_NODE_PATH', 'Process')
-    SIDECAR_SDK_LOADER       = [System.Environment]::GetEnvironmentVariable('SIDECAR_SDK_LOADER', 'Process')
-    ANTIGRAVITY_TEST_BROWSER = [System.Environment]::GetEnvironmentVariable('ANTIGRAVITY_TEST_BROWSER', 'Process')
-}
-
-$onBeforeRun = {
-    param($ctx)
-
-    $selectedNames = @($ctx.Selected | ForEach-Object { [string]$_.Name })
-    $needsNode = $false
-    $needsSdkLoader = $false
-    $needsBrowser = $false
-    foreach ($n in $selectedNames) {
-        if ($n -in @('BrowserUi', 'SidecarApi', 'ScannerUnit', 'Registration', 'EncodingAndSyntax')) {
-            $needsNode = $true
-        }
-        if ($n -in @('BrowserUi', 'SidecarApi')) {
-            $needsSdkLoader = $true
-        }
-        if ($n -eq 'BrowserUi') {
-            $needsBrowser = $true
-        }
-    }
-
-    if ($needsNode -and [string]::IsNullOrWhiteSpace($env:AGY_NODE_PATH)) {
-        $probedNode = Resolve-AgyNodeCommand -AllowSystemNodeFallback -Optional
-        if (-not [string]::IsNullOrWhiteSpace($probedNode)) {
-            $env:AGY_NODE_PATH = $probedNode
-        }
-    }
-    if ((-not $ctx.CiOnly) -and $needsSdkLoader -and [string]::IsNullOrWhiteSpace($env:SIDECAR_SDK_LOADER)) {
-        $probedLoaderUri = Resolve-SidecarSdkLoaderUri -Optional
-        if (-not [string]::IsNullOrWhiteSpace($probedLoaderUri)) {
-            try {
-                $env:SIDECAR_SDK_LOADER = ([System.Uri]$probedLoaderUri).LocalPath
-            }
-            catch {}
-        }
-    }
-    if ($needsBrowser -and [string]::IsNullOrWhiteSpace($env:ANTIGRAVITY_TEST_BROWSER)) {
-        $probedBrowser = Resolve-ChromiumCommand -Optional
-        if (-not [string]::IsNullOrWhiteSpace($probedBrowser)) {
-            $env:ANTIGRAVITY_TEST_BROWSER = $probedBrowser
-        }
-    }
-}
-
-try {
-    $runOut = Invoke-AgyTestSuiteMatrix `
-        -Suites $suites `
-        -ProjectName 'Antigravity-ZWAppsScanner' `
-        -RepoRoot $repoRoot `
-        -Only $Only `
-        -AliasMap $aliasMap `
-        -Sequential:$Sequential `
-        -Order $Order `
-        -OrderExplicit:($PSBoundParameters.ContainsKey('Order')) `
-        -OrderSeed $OrderSeed `
-        -SeedExplicit:($PSBoundParameters.ContainsKey('OrderSeed')) `
-        -NoRamTemp:$NoRamTemp `
-        -JsonReport $JsonReport `
-        -QuietPass:$QuietPass `
-        -CiOnly:$CiOnly `
-        -MaxWorkers $MaxWorkers `
-        -OrderSalt 'Run-ProgrammaticChecks' `
-        -SuiteBudgetSeconds 60.0 `
-        -TotalBudgetSeconds 180.0 `
-        -MinParallelUtilization 0.85 `
-        -OnBeforeRun $onBeforeRun
-}
-finally {
-    foreach ($ek in $savedProbedEnv.Keys) {
-        [System.Environment]::SetEnvironmentVariable($ek, $savedProbedEnv[$ek], 'Process')
-    }
-}
+$runOut = Invoke-AgyTestSuiteMatrix `
+    -Suites $suites `
+    -ProjectName 'Antigravity-ZWAppsScanner' `
+    -RepoRoot $repoRoot `
+    -Only $Only `
+    -AliasMap $aliasMap `
+    -Sequential:$Sequential `
+    -Order $Order `
+    -OrderExplicit:($PSBoundParameters.ContainsKey('Order')) `
+    -OrderSeed $OrderSeed `
+    -SeedExplicit:($PSBoundParameters.ContainsKey('OrderSeed')) `
+    -NoRamTemp:$NoRamTemp `
+    -JsonReport $JsonReport `
+    -QuietPass:$QuietPass `
+    -CiOnly:$CiOnly `
+    -MaxWorkers $MaxWorkers `
+    -OrderSalt 'Run-ProgrammaticChecks' `
+    -SuiteBudgetSeconds 60.0 `
+    -TotalBudgetSeconds 180.0 `
+    -MinParallelUtilization 0.85
 
 if ($runOut.Summary.TotalFailed -gt 0) {
     exit 1

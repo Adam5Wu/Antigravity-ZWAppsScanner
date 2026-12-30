@@ -4,16 +4,23 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import { fileURLToPath } from 'node:url';
+
 import {
   createEnvGuard,
   launchBrowser,
   resolveChromiumExecutable,
-  runWithFailureArtifacts,
   shouldFailOnMissingBrowser,
   waitUntil,
 } from '../shared/test/headlessBrowser.mjs';
 import { runOrderedSubtests } from '../shared/test/orderGuard.mjs';
 import { startSidecar } from '../sidecars/scanner/main.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const MANIFEST_VERSION = String(
+  JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'plugin.json'), 'utf8')).version || ''
+).trim().replace(/^[vV]/, '');
+const EXPECTED_PANEL_VERSION = `v${MANIFEST_VERSION}`;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -35,15 +42,6 @@ function makeDevice(ip, overrides = {}) {
     lastSeenAt: new Date().toISOString(),
     ...overrides,
   };
-}
-
-async function withPage(browser, artifactName, fn) {
-  const page = await browser.newPage();
-  try {
-    return await runWithFailureArtifacts(page, artifactName, () => fn(page));
-  } finally {
-    await page.close();
-  }
 }
 
 function createDevicesFixture() {
@@ -231,11 +229,11 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
           name: 'empty state, theme & POST auth, range controls & invalid prefix toast',
           fn: async () => {
             await withIsolatedZwSidecar({ token, seedDevices: false }, async ({ baseUrl }) => {
-              await withPage(browser, 'zw-browser-ui-range', async (page) => {
+              await browser.withPage('zw-browser-ui-range', async (page) => {
                 await page.goto(baseUrl);
                 await page.waitForText('#summary-badge', 'Ready');
                 assert.equal(await page.isVisible('#panel-version'), true);
-                assert.equal(await page.getText('#panel-version'), 'v2.0.0');
+                assert.equal(await page.getText('#panel-version'), EXPECTED_PANEL_VERSION);
                 assert.equal(await page.isVisible('#empty-state'), true);
                 assert.equal(await page.isVisible('#device-list'), false);
                 assert.equal(await page.isVisible('#sort-bar'), false);
@@ -287,7 +285,7 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
           name: 'live scan, cascading sort bar, reload persistence & offline card guards',
           fn: async () => {
             await withIsolatedZwSidecar({ token, seedDevices: false }, async ({ baseUrl, devicesFixture }) => {
-              await withPage(browser, 'zw-browser-ui-scan-sort', async (page) => {
+              await browser.withPage('zw-browser-ui-scan-sort', async (page) => {
                 await page.goto(baseUrl);
                 await page.waitForText('#summary-badge', 'Ready');
                 await page.fill('#range-prefix', '192.168.1');
@@ -366,7 +364,7 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
             await withIsolatedZwSidecar(
               { token, seedDevices: true },
               async ({ baseUrl, locationCalls, openCalls, rebootExecuteCalls, releaseReboot, setFailNextRebootPrepare }) => {
-                await withPage(browser, 'zw-browser-ui-card-actions', async (page) => {
+                await browser.withPage('zw-browser-ui-card-actions', async (page) => {
                   await page.goto(baseUrl);
                   await page.waitFor(() => document.querySelectorAll('.device-card').length === 2, { message: 'device cards loaded' });
 
@@ -466,7 +464,7 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
             await withIsolatedZwSidecar(
               { token, seedDevices: true },
               async ({ baseUrl, sidecar, setScanMode, releaseSlowScan }) => {
-                await withPage(browser, 'zw-browser-ui-slow-scan', async (page) => {
+                await browser.withPage('zw-browser-ui-slow-scan', async (page) => {
                   await page.goto(baseUrl);
                   await page.waitFor(() => document.querySelectorAll('.device-card').length === 2, { message: 'device cards loaded' });
                   await page.waitFor(() => !document.getElementById('scan-btn')?.disabled, {

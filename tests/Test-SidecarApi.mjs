@@ -12,8 +12,13 @@ import { registerOrderedTests } from '../shared/test/orderGuard.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MAIN_MODULE_URL = pathToFileURL(path.resolve(__dirname, '..', 'sidecars', 'scanner', 'main.mjs')).href;
+const MANIFEST_VERSION = String(
+  JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'plugin.json'), 'utf8')).version || ''
+).trim().replace(/^[vV]/, '');
+const EXPECTED_PANEL_VERSION = `v${MANIFEST_VERSION}`;
+const ESCAPED_PANEL_VERSION = EXPECTED_PANEL_VERSION.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const sdkLoader = process.env.AGY_HOST_SIDECAR_SDK_LOADER || process.env.ZW_TEST_SIDECAR_SDK_LOADER;
+const sdkLoader = process.env.AGY_HOST_SIDECAR_SDK_LOADER;
 
 const apiTestCases = [
   {
@@ -139,13 +144,18 @@ const apiTestCases = [
         assert.equal(htmlRes.headers.get('cache-control'), 'no-store', 'Expected Cache-Control: no-store on GET /');
         assert.ok(htmlRes.headers.get('content-type')?.startsWith('text/html'), 'Unexpected content-type for /');
         const htmlBody = await htmlRes.text();
-        assert.match(htmlBody, /<span\b[^>]*\bid="panel-version"[^>]*>v2\.0\.0<\/span>/, 'GET / must render #panel-version with v2.0.0');
+        assert.match(
+          htmlBody,
+          new RegExp(`<span\\b[^>]*\\bid="panel-version"[^>]*>${ESCAPED_PANEL_VERSION}<\\/span>`),
+          `GET / must render #panel-version with ${EXPECTED_PANEL_VERSION}`
+        );
         assert.equal(htmlBody.includes('<!--SIDECAR_VERSION-->'), false, 'GET / must replace SIDECAR_VERSION placeholder');
         assert.match(htmlBody, /<script\b[^>]*\bsrc="\/app\.js\?v=[0-9a-f]{12}"/i, 'GET / should reference versioned classic /app.js');
         assert.doesNotMatch(htmlBody, /\btype=["']?module\b/i, 'GET / must not contain type="module"');
 
         const cssRes = await fetch(`${baseUrl}/styles.css`);
         assert.equal(cssRes.status, 200, 'Expected 200 on GET /styles.css');
+        assert.equal(cssRes.headers.get('cache-control'), 'no-store', 'Expected Cache-Control: no-store on GET /styles.css');
         assert.ok(cssRes.headers.get('content-type')?.startsWith('text/css'), 'Unexpected content-type for /styles.css');
 
         const appRes = await fetch(`${baseUrl}/app.js`);
@@ -293,6 +303,226 @@ const apiTestCases = [
         if (releaseSlowScan) releaseSlowScan();
         sidecar.server?.closeAllConnections?.();
         await sidecar.stop();
+        envGuard.restore();
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    name: 'HTTP /api/location, /api/reboot/prepare, and /api/reboot/execute (200, 400, 409, 502)',
+    fn: async () => {
+      const { startSidecar } = await import('../sidecars/scanner/main.mjs');
+      const { ARM_SERVER_GRACE_MS, ARM_TTL_MS } = await import('../sidecars/scanner/uiApi.mjs');
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zw_reboot_loc_api_'));
+      const token = 'zw-reboot-token';
+      const envGuard = createEnvGuard([
+        'ANTIGRAVITY_LS_ADDRESS',
+        'ANTIGRAVITY_CSRF_TOKEN',
+        'ANTIGRAVITY_SIDECAR_WEB_PORT',
+        'ANTIGRAVITY_SIDECAR_UI_TOKEN',
+      ]);
+      process.env.ANTIGRAVITY_LS_ADDRESS = '127.0.0.1:1';
+      process.env.ANTIGRAVITY_CSRF_TOKEN = 'zw-csrf';
+      process.env.ANTIGRAVITY_SIDECAR_WEB_PORT = '0';
+      process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN = token;
+
+      let failLocation = false;
+      let failPrepare = false;
+      let failTrigger = false;
+      const locationUpdates = [];
+      const triggeredReboots = [];
+
+      const sidecar = await startSidecar({
+        dataDir: tmpDir,
+        autoRun: true,
+        enableAutoRefresh: false,
+        deps: {
+          detectDefaultScanConfig: () => ({ prefix: '192.168.10', start: 1, end: 5 }),
+          scanIps: async () => [],
+          probeAppliance: async (ip) => ({ isZw: false, ip }),
+          updateApplianceLocation: async (ip, location) => {
+            if (failLocation) {
+              throw new Error('Location write rejected');
+            }
+            locationUpdates.push({ ip, location });
+            return {
+              ok: true,
+              device: {
+                isZw: true,
+                ip,
+                online: true,
+                supportsDiscover: true,
+                mac: 'AA:BB:CC:DD:EE:44',
+                hostname: 'zw-test-node',
+                location,
+                bootSerial: 'CAFE0001',
+              },
+            };
+          },
+          prepareReboot: async () => {
+            if (failPrepare) {
+              throw new Error('Boot serial query failed');
+            }
+            return 'CAFE1234';
+          },
+          triggerReboot: async (ip, bootSerial) => {
+            if (failTrigger) {
+              throw new Error('Reboot trigger failed');
+            }
+            triggeredReboots.push({ ip, bootSerial });
+          },
+          waitForRebootCompletion: async (ip) => ({
+            rebooted: true,
+            device: {
+              isZw: true,
+              ip,
+              online: true,
+              supportsDiscover: true,
+              mac: 'AA:BB:CC:DD:EE:44',
+              hostname: 'zw-test-node',
+              bootSerial: 'CAFE9999',
+            },
+          }),
+        },
+      });
+
+      const origDateNow = Date.now;
+      try {
+        const port = sidecar.server.address().port;
+        const baseUrl = `http://127.0.0.1:${port}`;
+        const authHeaders = {
+          'Content-Type': 'application/json',
+          'x-sidecar-token': token,
+        };
+        const postJson = async (endpoint, payload) => {
+          const res = await fetch(`${baseUrl}${endpoint}`, {
+            method: 'POST',
+            headers: authHeaders,
+            body: JSON.stringify(payload),
+          });
+          return { status: res.status, body: await res.json() };
+        };
+
+        // /api/location: 200 success & 502 backend error
+        const locOk = await postJson('/api/location', { ip: '192.168.10.44', location: '  Workshop  ' });
+        assert.equal(locOk.status, 200);
+        assert.equal(locOk.body.ok, true);
+        assert.equal(locOk.body.ip, '192.168.10.44');
+        assert.equal(locOk.body.location, 'Workshop');
+        assert.ok(typeof locOk.body.revision === 'string' && locOk.body.revision.length > 0);
+        assert.deepEqual(locationUpdates, [{ ip: '192.168.10.44', location: 'Workshop' }]);
+
+        failLocation = true;
+        const locErr = await postJson('/api/location', { ip: '192.168.10.44', location: 'Garage' });
+        failLocation = false;
+        assert.equal(locErr.status, 502);
+        assert.equal(locErr.body.ok, false);
+        assert.equal(locErr.body.code, 'LOCATION_UPDATE_FAILED');
+        assert.match(locErr.body.error, /Location write rejected/i);
+
+        // /api/reboot/prepare: 400 invalid IP, 502 error, 200 happy path
+        const prepBadIp = await postJson('/api/reboot/prepare', { ip: '999.1.1.1' });
+        assert.equal(prepBadIp.status, 400);
+        assert.equal(prepBadIp.body.ok, false);
+        assert.equal(prepBadIp.body.code, 'INVALID_IP');
+
+        failPrepare = true;
+        const prepErr = await postJson('/api/reboot/prepare', { ip: '192.168.10.44' });
+        failPrepare = false;
+        assert.equal(prepErr.status, 502);
+        assert.equal(prepErr.body.ok, false);
+        assert.equal(prepErr.body.code, 'REBOOT_PREPARE_FAILED');
+        assert.match(prepErr.body.error, /Boot serial query failed/i);
+
+        const prepOk = await postJson('/api/reboot/prepare', { ip: '192.168.10.44' });
+        assert.equal(prepOk.status, 200);
+        assert.equal(prepOk.body.ok, true);
+        assert.equal(prepOk.body.ip, '192.168.10.44');
+        assert.equal(prepOk.body.bootSerial, 'CAFE1234');
+        assert.equal(prepOk.body.ttlMs, ARM_TTL_MS);
+        assert.ok(typeof prepOk.body.revision === 'string' && prepOk.body.revision.length > 0);
+
+        // /api/reboot/execute: 400 invalid IP / missing bootSerial
+        for (const badPayload of [
+          { ip: 'not-an-ip', bootSerial: 'CAFE1234' },
+          { ip: '192.168.10.44', bootSerial: '' },
+          { ip: '192.168.10.44' },
+        ]) {
+          const r = await postJson('/api/reboot/execute', badPayload);
+          assert.equal(r.status, 400);
+          assert.equal(r.body.ok, false);
+          assert.equal(r.body.code, 'INVALID_REBOOT_PARAMS');
+        }
+
+        // /api/reboot/execute: 409 REBOOT_CONFIRMATION_EXPIRED for unarmed IP
+        const execUnarmed = await postJson('/api/reboot/execute', { ip: '192.168.10.99', bootSerial: 'CAFE1234' });
+        assert.equal(execUnarmed.status, 409);
+        assert.equal(execUnarmed.body.ok, false);
+        assert.equal(execUnarmed.body.code, 'REBOOT_CONFIRMATION_EXPIRED');
+
+        // /api/reboot/execute: 409 REBOOT_CONFIRMATION_EXPIRED for wrong bootSerial (clears arm)
+        const execWrongSerial = await postJson('/api/reboot/execute', { ip: '192.168.10.44', bootSerial: 'DEAD0000' });
+        assert.equal(execWrongSerial.status, 409);
+        assert.equal(execWrongSerial.body.ok, false);
+        assert.equal(execWrongSerial.body.code, 'REBOOT_CONFIRMATION_EXPIRED');
+
+        // /api/reboot/execute: 409 REBOOT_CONFIRMATION_EXPIRED for expired TTL
+        let fakeNow = origDateNow();
+        Date.now = () => fakeNow;
+        try {
+          const prepForExpiry = await postJson('/api/reboot/prepare', { ip: '192.168.10.44' });
+          assert.equal(prepForExpiry.status, 200);
+          fakeNow += ARM_TTL_MS + ARM_SERVER_GRACE_MS + 50;
+          const execExpired = await postJson('/api/reboot/execute', {
+            ip: '192.168.10.44',
+            bootSerial: prepForExpiry.body.bootSerial,
+          });
+          assert.equal(execExpired.status, 409);
+          assert.equal(execExpired.body.ok, false);
+          assert.equal(execExpired.body.code, 'REBOOT_CONFIRMATION_EXPIRED');
+        } finally {
+          Date.now = origDateNow;
+        }
+
+        // /api/reboot/execute: 200 happy path + 409 on already-consumed arm
+        const prepForHappy = await postJson('/api/reboot/prepare', { ip: '192.168.10.44' });
+        assert.equal(prepForHappy.status, 200);
+        const execOk = await postJson('/api/reboot/execute', {
+          ip: '192.168.10.44',
+          bootSerial: prepForHappy.body.bootSerial.toLowerCase(),
+        });
+        assert.equal(execOk.status, 200);
+        assert.equal(execOk.body.ok, true);
+        assert.equal(execOk.body.ip, '192.168.10.44');
+        assert.equal(execOk.body.status, 'rebooting');
+        assert.deepEqual(triggeredReboots, [{ ip: '192.168.10.44', bootSerial: 'CAFE1234' }]);
+
+        const execConsumed = await postJson('/api/reboot/execute', {
+          ip: '192.168.10.44',
+          bootSerial: 'CAFE1234',
+        });
+        assert.equal(execConsumed.status, 409);
+        assert.equal(execConsumed.body.ok, false);
+        assert.equal(execConsumed.body.code, 'REBOOT_CONFIRMATION_EXPIRED');
+
+        // /api/reboot/execute: 502 triggerReboot error
+        const prepForFail = await postJson('/api/reboot/prepare', { ip: '192.168.10.44' });
+        assert.equal(prepForFail.status, 200);
+        failTrigger = true;
+        const execErr = await postJson('/api/reboot/execute', {
+          ip: '192.168.10.44',
+          bootSerial: prepForFail.body.bootSerial,
+        });
+        failTrigger = false;
+        assert.equal(execErr.status, 502);
+        assert.equal(execErr.body.ok, false);
+        assert.equal(execErr.body.code, 'REBOOT_EXECUTE_FAILED');
+        assert.match(execErr.body.error, /Reboot trigger failed/i);
+      } finally {
+        Date.now = origDateNow;
+        sidecar.server?.closeAllConnections?.();
+        await sidecar.stop();
+        await new Promise((r) => setTimeout(r, 0));
         envGuard.restore();
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }
