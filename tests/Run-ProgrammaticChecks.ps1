@@ -32,6 +32,9 @@ param(
     [switch]$NoRamTemp,
 
     [Parameter(Mandatory = $false)]
+    [switch]$AlwaysClean,
+
+    [Parameter(Mandatory = $false)]
     [int]$MaxWorkers = 0
 )
 
@@ -123,6 +126,7 @@ $runOut = Invoke-AgyTestSuiteMatrix `
     -OrderSeed $OrderSeed `
     -SeedExplicit:($PSBoundParameters.ContainsKey('OrderSeed')) `
     -NoRamTemp:$NoRamTemp `
+    -AlwaysClean:$AlwaysClean `
     -JsonReport $JsonReport `
     -QuietPass:$QuietPass `
     -CiOnly:$CiOnly `
