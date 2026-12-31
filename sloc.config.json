@@ -1,0 +1,22 @@
+{
+  "repoName": "Antigravity-ZWAppsScanner",
+  "includeShared": false,
+  "testPatterns": ["tests/**", "scripts/screenshots/**"],
+  "features": [
+    {
+      "name": "Node.js Subnet Scanner, State Store & Sidecar API",
+      "implementation": ["sidecars/scanner/*.mjs"],
+      "tests": ["tests/Test-ScannerUnit.mjs", "tests/Test-SidecarApi.mjs"]
+    },
+    {
+      "name": "Sidecar Web UI & Screenshots",
+      "implementation": ["sidecars/scanner/app.js", "sidecars/scanner/index.html", "sidecars/scanner/styles.css", "sidecars/scanner/ui/*.js"],
+      "tests": ["tests/Test-BrowserUi.mjs", "scripts/screenshots/capture-screenshots.mjs"]
+    },
+    {
+      "name": "Registration, Lint, CI & Test Orchestration",
+      "implementation": ["Register-Plugin.ps1", "eslint.config.mjs", ".github/workflows/*.yml"],
+      "tests": ["tests/Run-ProgrammaticChecks.ps1", "tests/Test-Registration.ps1", "tests/Test-EncodingAndSyntax.ps1"]
+    }
+  ]
+}

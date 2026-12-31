@@ -72,6 +72,8 @@ try {
                 'assets\panel-dark.png',
                 'assets\panel-light.png',
                 'scripts',
+                'SLoC.md',
+                'sloc.config.json',
                 'shared\.git',
                 'shared\test',
                 'shared\tests'
@@ -201,6 +203,8 @@ try {
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'shared\py'))) 'No shared/py in release zip'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'shared\ps\TestRamScratch.ps1'))) 'No shared/ps/TestRamScratch.ps1 in release zip'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'TODO.md'))) 'No TODO.md in release zip'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'SLoC.md'))) 'No SLoC.md in release zip'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'sloc.config.json'))) 'No sloc.config.json in release zip'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'tests'))) 'No tests/ in release zip'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'scripts'))) 'No scripts/ in release zip'
         Assert-True (-not (Test-Path -LiteralPath (Join-Path $unpackedDir 'assets\panel-dark.png'))) 'No dev dark screenshot in release zip'
@@ -242,6 +246,8 @@ try {
                 'assets\panel-dark.png',
                 'assets\panel-light.png',
                 'scripts',
+                'SLoC.md',
+                'sloc.config.json',
                 'shared\test',
                 'shared\tests'
             ) `
