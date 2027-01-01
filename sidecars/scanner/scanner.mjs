@@ -18,7 +18,6 @@ import { isEntrypoint } from '../../shared/js/sidecarBootstrap.mjs';
 import {
   compareIps,
   DEFAULT_SCAN_CONFIG,
-  isValidPrefix,
   normalizeScanConfig,
   parseRangeExpression,
   validateLocation,
