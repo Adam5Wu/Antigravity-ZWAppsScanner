@@ -11,7 +11,6 @@ import { fileURLToPath } from 'node:url';
 import { createSidecarApp, isEntrypoint, loadSidecarSdk } from '../../shared/js/sidecarBootstrap.mjs';
 import {
   buildTargetIps,
-  compareIps,
   detectDefaultScanConfig,
   isValidIpv4,
   prepareReboot,
@@ -21,16 +20,13 @@ import {
   updateApplianceLocation,
   waitForRebootCompletion,
 } from './scanner.mjs';
-import { createStateStore, resolveScannerDataDir } from './stateStore.mjs';
+import { createStateStore } from './stateStore.mjs';
 import {
   ARM_SERVER_GRACE_MS,
   ARM_TTL_MS,
   registerScannerRoutes,
-  validateOpenPath,
-  validateScanConfigInput,
 } from './uiApi.mjs';
-
-export { resolveScannerDataDir, validateOpenPath, validateScanConfigInput };
+import { compareIps } from './ui/deviceRules.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SHARED_DIR = resolve(__dirname, '..', '..', 'shared');
@@ -83,7 +79,6 @@ export async function startSidecar(options = {}) {
   const openExternalUrlFn = deps.openExternalHttpUrl || defaultOpenExternalHttpUrl;
   const detectDefaultScanConfigFn = deps.detectDefaultScanConfig || detectDefaultScanConfig;
 
-  const BOOT_ASSET_VERSION = Date.now().toString(36);
   const stateStore = createStateStore({ dataDir, env, detectDefaultScanConfigFn });
 
   let stopped = false;
@@ -511,7 +506,6 @@ export async function startSidecar(options = {}) {
         ResponseCtor,
         scannerDir: __dirname,
         sharedDir: SHARED_DIR,
-        bootAssetVersion: BOOT_ASSET_VERSION,
         stateStore,
         controller,
       }),

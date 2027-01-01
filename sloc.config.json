@@ -6,7 +6,7 @@
     {
       "name": "Node.js Subnet Scanner, State Store & Sidecar API",
       "implementation": ["sidecars/scanner/*.mjs"],
-      "tests": ["tests/Test-ScannerUnit.mjs", "tests/Test-SidecarApi.mjs"]
+      "tests": ["tests/Test-ScannerUnit.mjs", "tests/Test-SidecarApi.mjs", "tests/lib/zwSidecarTestHarness.mjs"]
     },
     {
       "name": "Sidecar Web UI & Screenshots",
@@ -16,7 +16,7 @@
     {
       "name": "Registration, Lint, CI & Test Orchestration",
       "implementation": ["Register-Plugin.ps1", "eslint.config.mjs", ".github/workflows/*.yml"],
-      "tests": ["tests/Run-ProgrammaticChecks.ps1", "tests/Test-Registration.ps1", "tests/Test-EncodingAndSyntax.ps1"]
+      "tests": ["tests/Run-ProgrammaticChecks.ps1", "tests/Test-Registration.ps1"]
     }
   ]
 }

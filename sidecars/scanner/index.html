@@ -57,12 +57,12 @@
           >All</button>
         </div>
 
-        <button id="scan-btn" type="submit" class="scan-btn">
+        <button id="scan-btn" type="submit" class="scan-btn agy-confirm-btn" data-arm-tone="warning" data-arm-cue="none">
           <svg class="icon scan-icon" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path d="M13.5 8A5.5 5.5 0 1 1 11.9 4.1M13.5 2.5v3h-3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
           <span id="scan-btn-label">Scan</span>
-          <span id="scan-countdown-bar" class="scan-countdown-bar"></span>
+          <span class="agy-confirm-progress"></span>
         </button>
       </form>
 
@@ -73,7 +73,7 @@
       </div>
     </header>
 
-    <div id="toast" class="toast hidden" role="alert"></div>
+    <div id="toast" class="agy-toast" role="alert" aria-hidden="true"></div>
 
     <main class="content">
       <div id="empty-state" class="empty-state">

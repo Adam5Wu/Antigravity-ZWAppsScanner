@@ -1,7 +1,4 @@
-import { esc } from './api.js';
 import { MAX_SORT_RULES } from './deviceRules.js';
-
-export { MAX_SORT_RULES, normalizeSortRules, sortDevices } from './deviceRules.js';
 
 export const SORT_OPTIONS = [
   { key: 'ip', short: 'IP', full: 'IP Address' },
@@ -36,7 +33,8 @@ export function formatDirTooltip(rule) {
     : 'Descending (Z → A) — click to sort ascending';
 }
 
-export function buildSortBarHtml(rules) {
+export function buildSortBarHtml(rules, escFn = null) {
+  const escapeHtml = typeof escFn === 'function' ? escFn : (s) => String(s ?? '');
   const sortIconSvg = `<span class="sort-bar-icon" title="Sort order (up to 3 levels)" aria-hidden="true">
     <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
       <path d="M5 3v10M5 3L2.5 5.5M5 3l2.5 2.5M11 13V3m0 10l-2.5-2.5M11 13l2.5-2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -52,7 +50,7 @@ export function buildSortBarHtml(rules) {
     const usedBefore = new Set(rules.slice(0, idx).map((r) => r.key));
     const optionsHtml = SORT_OPTIONS
       .filter((opt) => !usedBefore.has(opt.key))
-      .map((opt) => `<option value="${opt.key}" ${opt.key === rule.key ? 'selected' : ''}>${esc(opt.full)}</option>`)
+      .map((opt) => `<option value="${opt.key}" ${opt.key === rule.key ? 'selected' : ''}>${escapeHtml(opt.full)}</option>`)
       .join('');
 
     const sepHtml = idx > 0 ? '<span class="sort-sep" aria-hidden="true">›</span>' : '';
@@ -64,13 +62,13 @@ export function buildSortBarHtml(rules) {
 
     return `${sepHtml}<span class="sort-pill">
       <span class="sort-key-wrap">
-        <span class="sort-key-text">${esc(meta.short)}</span>
+        <span class="sort-key-text">${escapeHtml(meta.short)}</span>
         ${caretSvg}
-        <select class="sort-key-select" data-sort-action="key" data-idx="${idx}" title="Sort level ${idx + 1}: ${esc(meta.full)}" aria-label="Sort level ${idx + 1}">
+        <select class="sort-key-select" data-sort-action="key" data-idx="${idx}" title="Sort level ${idx + 1}: ${escapeHtml(meta.full)}" aria-label="Sort level ${idx + 1}">
           ${optionsHtml}
         </select>
       </span>
-      <button type="button" class="sort-dir-btn" data-sort-action="dir" data-idx="${idx}" title="${esc(dirTitle)}" aria-label="Toggle sort direction for level ${idx + 1}">${dirArrow}</button>
+      <button type="button" class="sort-dir-btn" data-sort-action="dir" data-idx="${idx}" title="${escapeHtml(dirTitle)}" aria-label="Toggle sort direction for level ${idx + 1}">${dirArrow}</button>
       ${removeHtml}
     </span>`;
   }).join('');

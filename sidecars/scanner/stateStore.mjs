@@ -8,14 +8,16 @@ import { join, resolve } from 'node:path';
 import { resolveOwnSidecarDataDir } from '../../shared/js/dataDir.mjs';
 import { writeJsonAtomicSync } from '../../shared/js/fsAtomic.mjs';
 import {
-  compareIps,
   detectDefaultScanConfig,
   isValidIpv4,
   isValidMac,
+} from './scanner.mjs';
+import {
+  compareIps,
   normalizeScanConfig,
   normalizeSortRules,
   sortDevices,
-} from './scanner.mjs';
+} from './ui/deviceRules.js';
 
 export const MAX_STATE_WAIT_MS = 25000;
 
@@ -72,12 +74,8 @@ export function loadPersistedState(stateFile, detectConfigFn = detectDefaultScan
     if (raw?.knownDevices && typeof raw.knownDevices === 'object') {
       for (const [ip, dev] of Object.entries(raw.knownDevices)) {
         if (isValidIpv4(ip) && dev && typeof dev === 'object') {
-          const restDev = { ...dev };
-          delete restDev.nextBootPending;
-          delete restDev.nextProject;
-          delete restDev.nextVersion;
           knownDevices[ip] = {
-            ...restDev,
+            ...dev,
             ip,
             mac: isValidMac(dev.mac) ? String(dev.mac).trim().toUpperCase() : '',
             supportsDiscover: Boolean(dev.supportsDiscover),
@@ -294,7 +292,6 @@ export function createStateStore({
         project: known.project || '',
         version: known.version || '',
         buildTime: known.buildTime || '',
-        runningSlot: typeof known.runningSlot === 'number' ? known.runningSlot : null,
         bootSerial: known.bootSerial || '',
         latencyMs: typeof known.latencyMs === 'number' ? known.latencyMs : null,
         lastSeenAt: known.lastSeenAt || null,

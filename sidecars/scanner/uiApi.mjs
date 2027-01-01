@@ -5,14 +5,14 @@
 
 import { join } from 'node:path';
 import { jsonError, registerClassicUiRoutes } from '../../shared/js/sidecarBootstrap.mjs';
+import { isValidIpv4 } from './scanner.mjs';
 import {
-  isValidIpv4,
   isValidPrefix,
   normalizeScanConfig,
   normalizeSortRules,
   parseRangeExpression,
   validateLocation,
-} from './scanner.mjs';
+} from './ui/deviceRules.js';
 
 export const ARM_TTL_MS = 1500;
 export const ARM_SERVER_GRACE_MS = 1000;
@@ -38,6 +38,22 @@ function parseStrictOctet(raw) {
     return n;
   }
   return null;
+}
+
+function parseOctetField(rawValue, fallback, fieldLabel) {
+  if (rawValue === undefined) {
+    return { ok: true, value: fallback };
+  }
+  const parsed = parseStrictOctet(rawValue);
+  if (parsed === null) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_SCAN_CONFIG',
+      error: `${fieldLabel} octet must be an integer between 1 and 254.`,
+    };
+  }
+  return { ok: true, value: parsed };
 }
 
 export function validateScanConfigInput(data, fallbackConfig, { requireInput = false } = {}) {
@@ -89,35 +105,13 @@ export function validateScanConfigInput(data, fallbackConfig, { requireInput = f
     prefix = cleanPrefix;
   }
 
-  let start = fallbackConfig.start;
-  if (input.start !== undefined) {
-    const parsedStart = parseStrictOctet(input.start);
-    if (parsedStart === null) {
-      return {
-        ok: false,
-        status: 400,
-        code: 'INVALID_SCAN_CONFIG',
-        error: 'Start octet must be an integer between 1 and 254.',
-      };
-    }
-    start = parsedStart;
-  }
+  const startRes = parseOctetField(input.start, fallbackConfig.start, 'Start');
+  if (!startRes.ok) return startRes;
 
-  let end = fallbackConfig.end;
-  if (input.end !== undefined) {
-    const parsedEnd = parseStrictOctet(input.end);
-    if (parsedEnd === null) {
-      return {
-        ok: false,
-        status: 400,
-        code: 'INVALID_SCAN_CONFIG',
-        error: 'End octet must be an integer between 1 and 254.',
-      };
-    }
-    end = parsedEnd;
-  }
+  const endRes = parseOctetField(input.end, fallbackConfig.end, 'End');
+  if (!endRes.ok) return endRes;
 
-  return { ok: true, scanConfig: normalizeScanConfig({ prefix, start, end }) };
+  return { ok: true, scanConfig: normalizeScanConfig({ prefix, start: startRes.value, end: endRes.value }) };
 }
 
 export function validateOpenPath(rawPath) {
@@ -148,7 +142,6 @@ export function registerScannerRoutes(
     ResponseCtor,
     scannerDir,
     sharedDir,
-    bootAssetVersion,
     stateStore,
     controller,
   }
@@ -157,7 +150,6 @@ export function registerScannerRoutes(
     webRoot: scannerDir,
     sharedUiDir: join(sharedDir, 'ui'),
     ResponseCtor,
-    bootAssetVersion,
     onPageRequest: () => controller.triggerPanelOpenRefresh(),
   });
 

@@ -37,7 +37,7 @@ cd Antigravity-ZWAppsScanner
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Register-Plugin.ps1
 ```
 
-Pass `-LinkSource` during active development to point `sidecar.json` directly at your checkout's sidecar entrypoint, or `-PluginRoot <path>` (alias `-PluginDir`) to target a custom plugin directory. On macOS or Linux, clone recursively directly into `$HOME/.gemini/config/plugins/esp-zw-app-scanner`.
+Pass `-LinkSource` during active development to point `sidecar.json` directly at your checkout's sidecar entrypoint, or `-PluginRoot <path>` to target a custom plugin directory. On macOS or Linux, clone recursively directly into `$HOME/.gemini/config/plugins/esp-zw-app-scanner`.
 
 ## Usage
 

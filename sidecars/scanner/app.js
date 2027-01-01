@@ -1,17 +1,21 @@
 /*
  * ZW Appliances Auxiliary Side Pane Frontend Entrypoint.
  */
+import { apiPostJson } from '../../shared/ui/sidecarClient.js';
+import { observeThemeScheme } from '../../shared/ui/themeSync.js';
+import { createToastController } from '../../shared/ui/toast.js';
+import { TwoClickArmController } from '../../shared/ui/twoClickArm.js';
 import {
-  apiPost,
-  cssEscape,
-  observeThemeScheme,
-  tryParsePastedRange,
+  MAX_SORT_RULES,
+  normalizeSortRules,
+  parseRangeExpression,
   validateLocation,
-} from './ui/api.js';
-import { createArmControls } from './ui/armControls.js';
-import { renderDevices, renderHeader, renderSortBar } from './ui/render.js';
-import { MAX_SORT_RULES, SORT_OPTION_MAP, nextUnusedSortKey, normalizeSortRules } from './ui/sort.js';
+} from './ui/deviceRules.js';
+import { cssEscape, renderDevices, renderHeader, renderSortBar } from './ui/render.js';
+import { SORT_OPTION_MAP, nextUnusedSortKey } from './ui/sort.js';
 
+const ARM_TTL_MS = 1500;
+const ARM_GUARD_MS = 250;
 const LONG_POLL_WAIT_MS = 25000;
 const CARD_ERROR_TTL_MS = 5000;
 const $ = (id) => document.getElementById(id);
@@ -39,21 +43,14 @@ const ui = {
   cardErrorRafId: null,
   seenRebootErrorIds: {},
   seenScanErrorId: null,
-  toastTimer: null,
 };
 
 observeThemeScheme();
 
-function showToast(msg, kind = 'error') {
-  const el = $('toast');
-  el.textContent = msg;
-  el.classList.toggle('is-info', kind === 'info');
-  el.classList.remove('hidden');
-  if (ui.toastTimer) clearTimeout(ui.toastTimer);
-  ui.toastTimer = setTimeout(() => {
-    el.classList.add('hidden');
-  }, 4500);
-}
+const toast = createToastController(() => $('toast'), {
+  defaultTtlMs: 4500,
+  defaultIsError: true,
+});
 
 // ---------- Range Input Helpers ----------
 function currentRangeValues() {
@@ -85,7 +82,7 @@ for (const id of ['range-prefix', 'range-start', 'range-end']) {
   input.addEventListener('input', updateAllResetVisibility);
   input.addEventListener('paste', (e) => {
     const pasted = e.clipboardData?.getData('text') || '';
-    const parsed = tryParsePastedRange(pasted);
+    const parsed = parseRangeExpression(pasted, { allowBarePrefix: false, throwOnInvalid: false });
     if (parsed) {
       e.preventDefault();
       applyScanConfigToInputs(parsed);
@@ -111,9 +108,9 @@ $('range-reset').addEventListener('click', async () => {
   updateAllResetVisibility();
   try {
     const { prefix } = currentRangeValues();
-    await apiPost('/api/config', { prefix, start: 1, end: 254 });
+    await apiPostJson('/api/config', { prefix, start: 1, end: 254 });
   } catch (err) {
-    showToast(err.message);
+    toast.show(err.message);
   }
 });
 
@@ -200,7 +197,7 @@ function clearAllCardErrors() {
 
 function refreshDeviceAfterError(ip) {
   if (!ip) return;
-  apiPost('/api/refresh', { ip })
+  apiPostJson('/api/refresh', { ip })
     .then(() => wakeLongPoll(true))
     .catch(() => {});
 }
@@ -211,11 +208,11 @@ async function triggerFullScan() {
   clearAllCardErrors();
   try {
     const { prefix, start, end } = currentRangeValues();
-    const res = await apiPost('/api/scan', { prefix, start, end });
+    const res = await apiPostJson('/api/scan', { prefix, start, end });
     if (res.scanConfig) applyScanConfigToInputs(res.scanConfig);
     wakeLongPoll(true);
   } catch (err) {
-    showToast(err.message);
+    toast.show(err.message);
   }
 }
 
@@ -226,49 +223,86 @@ async function triggerRefreshEntries(reason = 'manual') {
   }
   try {
     const payload = reason === 'panel-open' ? { reason: 'panel-open' } : {};
-    await apiPost('/api/refresh', payload);
+    await apiPostJson('/api/refresh', payload);
     wakeLongPoll(true);
   } catch (err) {
     if (reason === 'manual') {
-      showToast(err.message);
+      toast.show(err.message);
     }
   }
 }
 
-const armControls = createArmControls({
-  onScanUiChange: (scanArmed) => {
-    ui.scanArmed = scanArmed;
+const scanController = new TwoClickArmController({
+  ttlMs: ARM_TTL_MS,
+  guardMs: ARM_GUARD_MS,
+  onArm: (_key, ctx) => {
+    ui.scanArmed = {
+      armedAt: ctx.armedAt,
+      expiresAt: ctx.armedAt + ctx.ttlMs,
+      ttlMs: ctx.ttlMs,
+    };
     renderHeaderView();
   },
-  onScanTick: (ratio) => {
-    const bar = $('scan-countdown-bar');
-    if (bar) {
-      bar.style.transform = `scaleX(${ratio.toFixed(4)})`;
+  onExpire: () => {
+    ui.scanArmed = null;
+    renderHeaderView();
+    void triggerRefreshEntries('manual');
+  },
+  onCancel: () => {
+    if (ui.scanArmed) {
+      ui.scanArmed = null;
+      renderHeaderView();
     }
   },
-  onRefresh: () => triggerRefreshEntries('manual'),
-  onFullScan: () => triggerFullScan(),
-  onRebootUiChange: (rebootUi) => {
-    ui.rebootUi = rebootUi;
-    renderDevices(ui, $);
+  onConfirm: () => {
+    ui.scanArmed = null;
+    renderHeaderView();
+    void triggerFullScan();
   },
-  onRebootTick: (ip, ratio) => {
-    const bar = document.querySelector(`.device-card[data-ip="${cssEscape(ip)}"] .reboot-countdown-bar`);
-    if (bar) {
-      bar.style.transform = `scaleX(${ratio.toFixed(4)})`;
-    }
-  },
-  onRebootPrepare: (ip) => {
+});
+
+const rebootController = new TwoClickArmController({
+  ttlMs: ARM_TTL_MS,
+  guardMs: ARM_GUARD_MS,
+  exclusive: true,
+  prepare: async (ip) => {
     clearCardError(ip);
-    return apiPost('/api/reboot/prepare', { ip });
+    const res = await apiPostJson('/api/reboot/prepare', { ip });
+    return {
+      ttlMs: res?.ttlMs || ARM_TTL_MS,
+      payload: { bootSerial: res?.bootSerial || '' },
+    };
   },
-  onRebootExecute: async (ip, bootSerial) => {
+  confirm: async (ip, ctx) => {
     clearCardError(ip);
-    await apiPost('/api/reboot/execute', { ip, bootSerial });
+    await apiPostJson('/api/reboot/execute', {
+      ip,
+      bootSerial: ctx.payload?.bootSerial || '',
+    });
     wakeLongPoll(true);
   },
-  onRebootError: (ip, err) => {
-    ui.rebootUi = null;
+  onPhaseChange: (ip, state) => {
+    if (state.phase === 'idle') {
+      if (ui.rebootUi?.ip === ip) {
+        ui.rebootUi = null;
+        renderDevices(ui, $);
+      }
+      return;
+    }
+    ui.rebootUi = {
+      ip,
+      phase: state.phase,
+      bootSerial: state.payload?.bootSerial || '',
+      armedAt: state.armedAt,
+      expiresAt: state.expiresAt,
+      ttlMs: state.ttlMs,
+    };
+    renderDevices(ui, $);
+  },
+  onError: (ip, err) => {
+    if (ui.rebootUi?.ip === ip) {
+      ui.rebootUi = null;
+    }
     setCardError(ip, err?.message || 'Reboot failed');
     refreshDeviceAfterError(ip);
   },
@@ -278,27 +312,31 @@ function renderHeaderView() {
   renderHeader(ui, $, {
     applyScanConfigToInputs,
     onScanArmedCleared: () => {
-      if (armControls.getScanArmed()) {
-        armControls.cancelScanArm('scan-start');
-      }
       ui.scanArmed = null;
+      if (scanController.isArmed('scan')) {
+        scanController.cancel('scan', 'scan-start');
+      }
     },
-    onScanError: (msg) => showToast(msg),
+    onScanError: (msg) => toast.show(msg),
   });
 }
 
 $('scan-form').addEventListener('submit', (e) => {
   e.preventDefault();
-  armControls.handleScanButtonSubmit({
-    hasEntries: (ui.snap?.devices?.length || 0) > 0,
-    isRunning: Boolean(ui.snap?.activeScan?.running),
-  });
+  if (ui.snap?.activeScan?.running) return;
+  if ((ui.snap?.devices?.length || 0) === 0) {
+    void triggerFullScan();
+    return;
+  }
+  scanController.trigger('scan');
 });
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
-    armControls.cancelScanArm('esc');
-    armControls.cancelRebootArm('esc');
+    scanController.cancel('scan', 'esc');
+    if (ui.rebootUi?.phase === 'armed') {
+      rebootController.cancel(ui.rebootUi.ip, 'esc');
+    }
   }
 });
 
@@ -327,10 +365,10 @@ async function commitNickname(ip, rawValue) {
     return;
   }
   try {
-    await apiPost('/api/nickname', { ip, nickname });
+    await apiPostJson('/api/nickname', { ip, nickname });
     wakeLongPoll(true);
   } catch (err) {
-    showToast(err.message);
+    toast.show(err.message);
     renderDevices(ui, $);
   }
 }
@@ -389,7 +427,7 @@ async function commitLocation(ip, rawValue, { fromBlur = false } = {}) {
   ui.savingLocationIp = ip;
   renderDevices(ui, $);
   try {
-    await apiPost('/api/location', { ip, location });
+    await apiPostJson('/api/location', { ip, location });
     ui.savingLocationIp = null;
     wakeLongPoll(true);
   } catch (err) {
@@ -408,7 +446,7 @@ function cancelEditLocation() {
 async function openDevicePath(ip, subPath, fallbackUrl) {
   if (window.parent && window.parent !== window) {
     try {
-      await apiPost('/api/open', { ip, path: subPath });
+      await apiPostJson('/api/open', { ip, path: subPath });
       return;
     } catch {
       // Fallback to window.open below
@@ -427,7 +465,7 @@ async function commitSortRules(nextRules) {
   renderDevices(ui, $);
 
   try {
-    const res = await apiPost('/api/sort', { sortRules: normalized });
+    const res = await apiPostJson('/api/sort', { sortRules: normalized });
     if (seq === ui.sortPendingSeq) {
       ui.sortPending = false;
       if (Array.isArray(res?.sortRules)) {
@@ -443,7 +481,7 @@ async function commitSortRules(nextRules) {
     if (seq === ui.sortPendingSeq) {
       ui.sortPending = false;
     }
-    showToast(err.message);
+    toast.show(err.message);
   }
 }
 
@@ -513,7 +551,7 @@ listEl.addEventListener('click', (e) => {
   } else if (action === 'open-config') {
     void openDevicePath(ip, '/config/', `http://${ip}/config/`);
   } else if (action === 'reboot') {
-    void armControls.handleRebootButtonClick(ip);
+    void rebootController.trigger(ip);
   } else if (action === 'dismiss-card-error') {
     clearCardError(ip);
   }
@@ -625,7 +663,7 @@ async function runLongPollLoop(forceFirst = false) {
         ? {}
         : { revision: ui.revision, waitMs: LONG_POLL_WAIT_MS };
       forceNext = false;
-      const data = await apiPost('/api/state', payload, { signal: controller.signal });
+      const data = await apiPostJson('/api/state', payload, { signal: controller.signal });
       if (mySeq !== pollLoopSeq) return;
       if (data && !data.unchanged) {
         applyStateSnapshot(data);
@@ -689,7 +727,9 @@ if (typeof window.IntersectionObserver === 'function') {
 }
 
 window.addEventListener('beforeunload', () => {
-  armControls.destroy();
+  scanController.destroy();
+  rebootController.destroy();
+  toast.destroy();
   if (pollAbortController) {
     pollAbortController.abort();
     pollAbortController = null;

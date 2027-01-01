@@ -9,7 +9,6 @@ param(
     [string[]]$Only = @(),
 
     [Parameter(Mandatory = $false)]
-    [Alias('Serial')]
     [switch]$Sequential,
 
     [Parameter(Mandatory = $false)]
@@ -83,12 +82,18 @@ $suites = @(
         CiSafe = $true
     },
     [pscustomobject]@{
-        Name     = 'EncodingAndSyntax'
-        Kind     = 'ps1'
-        Path     = Join-Path $PSScriptRoot 'Test-EncodingAndSyntax.ps1'
-        UsesNode = $true
-        Weight   = 10
-        CiSafe   = $true
+        Name      = 'EncodingAndSyntax'
+        Kind      = 'ps1'
+        Path      = Join-Path $repoRoot 'shared\test\Invoke-RepoEncodingAndDocsCheck.ps1'
+        Arguments = @(
+            '-RepoRoot', $repoRoot,
+            '-ExpectedPluginId', 'esp-zw-app-scanner',
+            '-RequirePluginManifest',
+            '-RequireReadmeSkeleton'
+        )
+        UsesNode  = $true
+        Weight    = 10
+        CiSafe    = $true
     },
     [pscustomobject]@{
         Name             = 'ScreenshotCheck'

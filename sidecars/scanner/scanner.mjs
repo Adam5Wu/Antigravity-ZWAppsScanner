@@ -15,34 +15,20 @@ import http from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { performance } from 'node:perf_hooks';
 import { isEntrypoint } from '../../shared/js/sidecarBootstrap.mjs';
-import { compareIps, validateLocation } from './ui/deviceRules.js';
-
-export {
-  compareDevices,
+import {
   compareIps,
-  compareVersionsDesc,
-  DEFAULT_SORT_RULES,
-  ipToSortableInt,
-  MAX_SORT_RULES,
-  normalizeSortRules,
-  parseBuildTimestamp,
-  sortDevices,
-  VALID_SORT_KEYS,
+  DEFAULT_SCAN_CONFIG,
+  isValidPrefix,
+  normalizeScanConfig,
+  parseRangeExpression,
   validateLocation,
 } from './ui/deviceRules.js';
-
-export const DEFAULT_SCAN_CONFIG = {
-  prefix: '192.168.1',
-  start: 1,
-  end: 254,
-};
 
 const VIRTUAL_IFACE_RE = /(?:loopback|vethernet|hyper-v|wsl|docker|br-|veth|vmware|vmnet|vbox|virtualbox|tailscale|zerotier|utun|tun\d|tap\d|wg\d)/i;
 
 const BOOT_SERIAL_RE = /^[0-9A-F]{8}$/;
 const MAC_RE = /^[0-9A-F]{2}(?::[0-9A-F]{2}){5}$/;
 const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
-const PREFIX_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 const MAX_BODY_BYTES = 16 * 1024;
 
 export function isValidIpv4(ip) {
@@ -57,16 +43,6 @@ export function isValidIpv4(ip) {
 
 export function isValidMac(mac) {
   return MAC_RE.test(String(mac || '').trim().toUpperCase());
-}
-
-export function isValidPrefix(prefix) {
-  const m = PREFIX_RE.exec(String(prefix || '').trim());
-  if (!m) return false;
-  for (let i = 1; i <= 3; i++) {
-    const n = Number(m[i]);
-    if (!Number.isInteger(n) || n < 0 || n > 255) return false;
-  }
-  return true;
 }
 
 function isPrivateLanIpv4(ip) {
@@ -84,7 +60,7 @@ function isPrivateLanIpv4(ip) {
  * Auto-detects the host's primary private IPv4 `/24` prefix (e.g. `192.168.1`
  * or `10.0.0`) for initial unconfigured setups, falling back to `192.168.1`.
  */
-export function detectDefaultPrefix(fallback = DEFAULT_SCAN_CONFIG.prefix) {
+function detectDefaultPrefix(fallback = DEFAULT_SCAN_CONFIG.prefix) {
   try {
     const nets = networkInterfaces();
     const candidates = [];
@@ -118,53 +94,6 @@ export function detectDefaultScanConfig() {
     start: DEFAULT_SCAN_CONFIG.start,
     end: DEFAULT_SCAN_CONFIG.end,
   };
-}
-
-/**
- * Normalizes { prefix, start, end } into validated bounds.
- */
-export function normalizeScanConfig(input = {}) {
-  const rawPrefix = String(input.prefix ?? DEFAULT_SCAN_CONFIG.prefix).trim().replace(/\.$/, '');
-  if (!isValidPrefix(rawPrefix)) {
-    throw new Error(`Invalid IPv4 /24 prefix: "${rawPrefix}" (expected e.g. 192.168.1)`);
-  }
-  let start = Number.parseInt(String(input.start ?? DEFAULT_SCAN_CONFIG.start), 10);
-  let end = Number.parseInt(String(input.end ?? DEFAULT_SCAN_CONFIG.end), 10);
-  if (!Number.isInteger(start)) start = 1;
-  if (!Number.isInteger(end)) end = 254;
-  start = Math.max(1, Math.min(254, start));
-  end = Math.max(1, Math.min(254, end));
-  if (start > end) [start, end] = [end, start];
-  return { prefix: rawPrefix, start, end };
-}
-
-/**
- * Parses flexible human range expressions into { prefix, start, end }:
- *   - "192.168.1.32-127"
- *   - "192.168.1.32 - 192.168.1.127"
- *   - "192.168.1.0/24" or "192.168.1.*"
- *   - "192.168.1.50"
- */
-export function parseRangeExpression(expr) {
-  const s = String(expr || '').trim();
-  let m;
-  if ((m = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.(\d{1,3})\s*-\s*(\d{1,3})$/.exec(s))) {
-    return normalizeScanConfig({ prefix: m[1], start: m[2], end: m[3] });
-  }
-  if ((m = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.(\d{1,3})\s*-\s*(\d{1,3}\.\d{1,3}\.\d{1,3})\.(\d{1,3})$/.exec(s))) {
-    if (m[1] !== m[3]) throw new Error('Start and end IPs must be in the same /24 subnet');
-    return normalizeScanConfig({ prefix: m[1], start: m[2], end: m[4] });
-  }
-  if ((m = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.(?:0\/24|\*)$/.exec(s))) {
-    return normalizeScanConfig({ prefix: m[1], start: 1, end: 254 });
-  }
-  if ((m = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.(\d{1,3})$/.exec(s))) {
-    return normalizeScanConfig({ prefix: m[1], start: m[2], end: m[2] });
-  }
-  if (isValidPrefix(s)) {
-    return normalizeScanConfig({ prefix: s, start: 1, end: 254 });
-  }
-  throw new Error(`Unrecognized range "${s}"`);
 }
 
 /**
@@ -241,12 +170,9 @@ export function httpRequestRaw(ip, { method = 'GET', path = '/', body = null, co
         });
         res.on('end', () => {
           const respBody = Buffer.concat(chunks).toString('utf-8');
-          const respContentType = String(res.headers['content-type'] || '');
           finish({
             ok: true,
             status: res.statusCode || 0,
-            headers: res.headers,
-            contentType: respContentType,
             body: respBody,
           });
         });
@@ -271,8 +197,20 @@ export function httpRequestRaw(ip, { method = 'GET', path = '/', body = null, co
   });
 }
 
-export function httpGetRaw(ip, path, timeoutMs = 1000) {
+function httpGetRaw(ip, path, timeoutMs = 1000) {
   return httpRequestRaw(ip, { method: 'GET', path, timeoutMs });
+}
+
+async function httpGetWithTimeoutRetry(ip, path, { timeoutMs = 750, retries = 1 } = {}) {
+  let attempt = 0;
+  while (true) {
+    const currentTimeout = attempt === 0 ? timeoutMs : timeoutMs + 150;
+    const res = await httpGetRaw(ip, path, currentTimeout);
+    if (res.ok || attempt >= retries || res.error !== 'ETIMEDOUT') {
+      return res;
+    }
+    attempt++;
+  }
 }
 
 /**
@@ -307,73 +245,56 @@ function parseDiscoverPayload(body) {
  * ESP8266 `WIFI_PS_MIN_MODEM` DTIM beacon wakeup latency (up to ~550 ms).
  */
 export async function probeDiscover(ip, { timeoutMs = 750, retries = 1 } = {}) {
-  let attempt = 0;
-  while (true) {
-    const currentTimeout = attempt === 0 ? timeoutMs : timeoutMs + 150;
-    const res = await httpGetRaw(ip, '/!sys/discover', currentTimeout);
-    if (res.ok) {
-      if (res.status === 200) {
-        const parsed = parseDiscoverPayload(res.body);
-        if (parsed) {
-          return {
-            reachable: true,
-            supported: true,
-            ...parsed,
-            latencyMs: res.latencyMs,
-          };
-        }
+  const res = await httpGetWithTimeoutRetry(ip, '/!sys/discover', { timeoutMs, retries });
+  if (res.ok) {
+    if (res.status === 200) {
+      const parsed = parseDiscoverPayload(res.body);
+      if (parsed) {
+        return {
+          reachable: true,
+          supported: true,
+          ...parsed,
+          latencyMs: res.latencyMs,
+        };
       }
-      return {
-        reachable: true,
-        supported: false,
-        status: res.status,
-        latencyMs: res.latencyMs,
-      };
-    }
-    if (attempt < retries && res.error === 'ETIMEDOUT') {
-      attempt++;
-      continue;
     }
     return {
-      reachable: false,
+      reachable: true,
       supported: false,
-      error: res.error,
+      status: res.status,
       latencyMs: res.latencyMs,
     };
   }
+  return {
+    reachable: false,
+    supported: false,
+    error: res.error,
+    latencyMs: res.latencyMs,
+  };
 }
 
 /**
  * Probes `/!sys/boot_serial` with optional timeout retry.
  */
 export async function probeBootSerial(ip, { timeoutMs = 750, retries = 1 } = {}) {
-  let attempt = 0;
-  while (true) {
-    const currentTimeout = attempt === 0 ? timeoutMs : timeoutMs + 150;
-    const res = await httpGetRaw(ip, '/!sys/boot_serial', currentTimeout);
-    if (res.ok) {
-      const trimmed = res.body.trim();
-      const isZw = res.status === 200 && BOOT_SERIAL_RE.test(trimmed);
-      return {
-        reachable: true,
-        isZw,
-        bootSerial: isZw ? trimmed : null,
-        quirkHeader: res.contentType === '200 OK',
-        latencyMs: res.latencyMs,
-      };
-    }
-    if (attempt < retries && res.error === 'ETIMEDOUT') {
-      attempt++;
-      continue;
-    }
+  const res = await httpGetWithTimeoutRetry(ip, '/!sys/boot_serial', { timeoutMs, retries });
+  if (res.ok) {
+    const trimmed = res.body.trim();
+    const isZw = res.status === 200 && BOOT_SERIAL_RE.test(trimmed);
     return {
-      reachable: false,
-      isZw: false,
-      bootSerial: null,
-      error: res.error,
+      reachable: true,
+      isZw,
+      bootSerial: isZw ? trimmed : null,
       latencyMs: res.latencyMs,
     };
   }
+  return {
+    reachable: false,
+    isZw: false,
+    bootSerial: null,
+    error: res.error,
+    latencyMs: res.latencyMs,
+  };
 }
 
 function extractHtmlTitle(html) {
@@ -396,7 +317,6 @@ export async function probeAppliance(ip, { timeoutMs = 750, retries = 1 } = {}) 
       ip,
       online: false,
       isZw: false,
-      httpOpen: false,
     };
   }
 
@@ -413,9 +333,6 @@ export async function probeAppliance(ip, { timeoutMs = 750, retries = 1 } = {}) 
       project: disc.project,
       version: disc.version,
       buildTime: disc.buildTime,
-      idfVer: '',
-      runningSlot: null,
-      otaRestricted: false,
       latencyMs: disc.latencyMs,
       lastSeenAt: new Date().toISOString(),
     };
@@ -428,16 +345,12 @@ export async function probeAppliance(ip, { timeoutMs = 750, retries = 1 } = {}) 
       ip,
       online: false,
       isZw: false,
-      httpOpen: bs.reachable,
     };
   }
 
   let project = null;
   let version = null;
   let buildTime = null;
-  let idfVer = null;
-  let runningSlot = null;
-  let otaRestricted = false;
 
   // Sequential request: /!sys/ota/state (`cur_part` is always emitted at index [0])
   const otaRes = await httpGetRaw(ip, '/!sys/ota/state', 2000);
@@ -449,14 +362,10 @@ export async function probeAppliance(ip, { timeoutMs = 750, retries = 1 } = {}) 
         project = cur.image_name || null;
         version = cur.image_ver || null;
         buildTime = cur.build_time || null;
-        idfVer = cur.idf_ver || null;
-        runningSlot = typeof cur.index === 'number' ? cur.index : null;
       }
     } catch {
       // Malformed JSON fallback below
     }
-  } else if (otaRes.ok && otaRes.status === 403) {
-    otaRestricted = true;
   }
 
   // Fallback only if /!sys/ota/state was disabled or netmask-restricted
@@ -480,9 +389,6 @@ export async function probeAppliance(ip, { timeoutMs = 750, retries = 1 } = {}) 
     project: project || 'ZWAppliance',
     version: version || '',
     buildTime: buildTime || '',
-    idfVer: idfVer || '',
-    runningSlot,
-    otaRestricted,
     latencyMs: disc.latencyMs,
     lastSeenAt: new Date().toISOString(),
   };

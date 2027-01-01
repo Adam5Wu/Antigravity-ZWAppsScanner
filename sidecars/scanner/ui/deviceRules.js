@@ -1,7 +1,8 @@
 /**
  * Pure, zero-dependency device sorting comparators, sort rule normalization,
- * and location validation shared between Node.js (`scanner.mjs`) and the
- * classic browser UI bundle (`ui/sort.js`, `ui/api.js`).
+ * scan range parsing/normalization, and location validation shared between
+ * Node.js (`scanner.mjs`, `stateStore.mjs`, `uiApi.mjs`) and the classic
+ * browser UI bundle (`ui/sort.js`, `ui/render.js`, `app.js`).
  */
 
 export const MAX_SORT_RULES = 3;
@@ -19,8 +20,15 @@ export const DEFAULT_SORT_RULES = Object.freeze([
   Object.freeze({ key: 'ip', dir: 'asc' }),
 ]);
 
+export const DEFAULT_SCAN_CONFIG = {
+  prefix: '192.168.1',
+  start: 1,
+  end: 254,
+};
+
 const VALID_SORT_KEY_SET = new Set(VALID_SORT_KEYS);
 const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+const PREFIX_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 const NATURAL_COLLATOR = new Intl.Collator(undefined, {
   numeric: true,
   sensitivity: 'base',
@@ -201,6 +209,74 @@ export function sortDevices(devices, sortRules = DEFAULT_SORT_RULES) {
   if (!Array.isArray(devices) || devices.length === 0) return [];
   const rules = normalizeSortRules(sortRules);
   return [...devices].sort((a, b) => compareDevices(a, b, rules));
+}
+
+export function isValidPrefix(prefix) {
+  const m = PREFIX_RE.exec(String(prefix || '').trim());
+  if (!m) return false;
+  for (let i = 1; i <= 3; i++) {
+    const n = Number(m[i]);
+    if (!Number.isInteger(n) || n < 0 || n > 255) return false;
+  }
+  return true;
+}
+
+/**
+ * Normalizes { prefix, start, end } into validated bounds.
+ */
+export function normalizeScanConfig(input = {}) {
+  const rawPrefix = String(input.prefix ?? DEFAULT_SCAN_CONFIG.prefix).trim().replace(/\.$/, '');
+  if (!isValidPrefix(rawPrefix)) {
+    throw new Error(`Invalid IPv4 /24 prefix: "${rawPrefix}" (expected e.g. 192.168.1)`);
+  }
+  let start = Number.parseInt(String(input.start ?? DEFAULT_SCAN_CONFIG.start), 10);
+  let end = Number.parseInt(String(input.end ?? DEFAULT_SCAN_CONFIG.end), 10);
+  if (!Number.isInteger(start)) start = 1;
+  if (!Number.isInteger(end)) end = 254;
+  start = Math.max(1, Math.min(254, start));
+  end = Math.max(1, Math.min(254, end));
+  if (start > end) [start, end] = [end, start];
+  return { prefix: rawPrefix, start, end };
+}
+
+/**
+ * Parses flexible human range expressions into { prefix, start, end }:
+ *   - "192.168.1.32-127"
+ *   - "192.168.1.32 - 192.168.1.127"
+ *   - "192.168.1.0/24" or "192.168.1.*"
+ *   - "192.168.1.50"
+ *   - "192.168.1" (when `allowBarePrefix` is true)
+ */
+export function parseRangeExpression(expr, { allowBarePrefix = true, throwOnInvalid = true } = {}) {
+  const s = String(expr || '').trim();
+  const fail = (msg) => {
+    if (throwOnInvalid) throw new Error(msg);
+    return null;
+  };
+  const safeNormalize = (cfg) => {
+    if (!isValidPrefix(cfg.prefix)) {
+      return fail(`Invalid IPv4 /24 prefix: "${cfg.prefix}" (expected e.g. 192.168.1)`);
+    }
+    return normalizeScanConfig(cfg);
+  };
+  let m;
+  if ((m = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.(\d{1,3})\s*-\s*(\d{1,3})$/.exec(s))) {
+    return safeNormalize({ prefix: m[1], start: m[2], end: m[3] });
+  }
+  if ((m = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.(\d{1,3})\s*-\s*(\d{1,3}\.\d{1,3}\.\d{1,3})\.(\d{1,3})$/.exec(s))) {
+    if (m[1] !== m[3]) return fail('Start and end IPs must be in the same /24 subnet');
+    return safeNormalize({ prefix: m[1], start: m[2], end: m[4] });
+  }
+  if ((m = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.(?:0\/24|\*)$/.exec(s))) {
+    return safeNormalize({ prefix: m[1], start: 1, end: 254 });
+  }
+  if ((m = /^(\d{1,3}\.\d{1,3}\.\d{1,3})\.(\d{1,3})$/.exec(s))) {
+    return safeNormalize({ prefix: m[1], start: m[2], end: m[2] });
+  }
+  if (allowBarePrefix && isValidPrefix(s)) {
+    return normalizeScanConfig({ prefix: s, start: 1, end: 254 });
+  }
+  return fail(`Unrecognized range "${s}"`);
 }
 
 /**

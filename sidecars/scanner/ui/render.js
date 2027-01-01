@@ -1,5 +1,34 @@
-import { cssEscape, esc, formatTimeAgoOrClock, validateLocation } from './api.js';
-import { buildSortBarHtml, sortDevices } from './sort.js';
+import { getArmStyleVars } from '../../../shared/ui/twoClickArm.js';
+import { sortDevices, validateLocation } from './deviceRules.js';
+import { buildSortBarHtml } from './sort.js';
+
+export function formatTimeAgoOrClock(iso, durationMs) {
+  if (!iso) return 'Not scanned yet';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Not scanned yet';
+  const timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const durStr = typeof durationMs === 'number' ? ` (${(durationMs / 1000).toFixed(1)}s)` : '';
+  return `Last scan ${timeStr}${durStr}`;
+}
+
+// SYNC-INVARIANT [SYNC-HTML-ESC]: Mirror of PluginCommon/js/sidecarBootstrap.mjs:escapeHtml. Keep both implementations in sync.
+export function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[c]));
+}
+// END SYNC-INVARIANT [SYNC-HTML-ESC]
+
+export function cssEscape(value) {
+  if (typeof window.CSS?.escape === 'function') {
+    return window.CSS.escape(String(value));
+  }
+  return String(value).replace(/["\\]/g, '\\$&');
+}
 
 export function buildCardHtml(dev, ui) {
   const isEditingNick = ui.editingIp === dev.ip;
@@ -102,7 +131,7 @@ export function buildCardHtml(dev, ui) {
   let rebLabel = 'Reboot';
   let rebDisabled = dev.status !== 'online';
   let rebExtraClass = '';
-  let initialScale = 0;
+  let rebStyleAttr = '';
 
   if (dev.status === 'rebooting' || armedForThis?.phase === 'submitting') {
     rebLabel = 'Rebooting…';
@@ -114,7 +143,10 @@ export function buildCardHtml(dev, ui) {
     rebLabel = 'Confirm';
     rebDisabled = false;
     rebExtraClass = 'armed';
-    initialScale = Math.max(0, Math.min(1, (armedForThis.expiresAt - Date.now()) / armedForThis.ttlMs));
+    const armVars = getArmStyleVars(armedForThis);
+    if (armVars['--agy-arm-ms']) {
+      rebStyleAttr = ` style="--agy-arm-ms: ${armVars['--agy-arm-ms']}; --agy-arm-delay: ${armVars['--agy-arm-delay']};"`;
+    }
   }
 
   const cardErr = ui.cardErrors[dev.ip] || null;
@@ -166,14 +198,15 @@ export function buildCardHtml(dev, ui) {
           >Configure</button>
           <button
             type="button"
-            class="reboot-btn ${rebExtraClass}"
+            class="reboot-btn agy-confirm-btn${rebExtraClass ? ` ${rebExtraClass}` : ''}"
             data-action="reboot"
-            ${rebDisabled ? 'disabled' : ''}
-            title="${armedForThis?.phase === 'armed' ? 'Click again before timeout to confirm reboot' : `Reboot ${esc(dev.ip)}`}"
+            data-arm-tone="warning"
+            ${rebDisabled ? 'disabled' : ''}${rebStyleAttr}
+            title="${armedForThis?.phase === 'armed' ? 'Click again before timeout to confirm reboot' : `Reboot ${esc(dev.ip)} (click twice to confirm)`}"
           >
             <span class="reboot-btn-sizer" aria-hidden="true">Rebooting…</span>
             <span class="reboot-btn-label">${rebLabel}</span>
-            <span class="reboot-countdown-bar" style="transform: scaleX(${initialScale.toFixed(4)})"></span>
+            <span class="agy-confirm-progress"></span>
           </button>
         </div>
       </div>
@@ -192,7 +225,7 @@ export function renderSortBar(ui, byId) {
   const sig = JSON.stringify(ui.sortRules);
   if (ui.renderedSortSig !== sig) {
     ui.renderedSortSig = sig;
-    sortBar.innerHTML = buildSortBarHtml(ui.sortRules);
+    sortBar.innerHTML = buildSortBarHtml(ui.sortRules, esc);
   }
 }
 
@@ -233,7 +266,6 @@ export function renderHeader(ui, byId, { applyScanConfigToInputs, onScanArmedCle
 
   const scanBtn = byId('scan-btn');
   const scanLabel = byId('scan-btn-label');
-  const countdownBar = byId('scan-countdown-bar');
   const progWrap = byId('scan-progress-wrap');
   const progBar = byId('scan-progress-bar');
 
@@ -242,18 +274,32 @@ export function renderHeader(ui, byId, { applyScanConfigToInputs, onScanArmedCle
     scanBtn.disabled = true;
     scanBtn.classList.add('scanning');
     scanBtn.classList.remove('armed');
-    if (countdownBar) countdownBar.style.transform = 'scaleX(0)';
+    if (scanBtn.dataset) delete scanBtn.dataset.armedAt;
+    scanBtn.style?.removeProperty?.('--agy-arm-ms');
+    scanBtn.style?.removeProperty?.('--agy-arm-delay');
     const pct = activeScan.total > 0 ? Math.round((activeScan.scanned / activeScan.total) * 100) : 0;
     scanLabel.textContent = `${pct}%`;
     progWrap.classList.add('is-active');
     progBar.style.width = `${pct}%`;
   } else if (ui.scanArmed && devices.length > 0) {
+    const armedAtKey = String(ui.scanArmed.armedAt || '');
+    const wasArmed = Boolean(scanBtn.classList?.contains?.('armed'));
+    const prevArmedAt = scanBtn.dataset?.armedAt ?? '';
     scanBtn.disabled = false;
     scanBtn.classList.remove('scanning');
     scanBtn.classList.add('armed');
     scanLabel.textContent = 'Re-scan';
-    const ratio = Math.max(0, Math.min(1, (ui.scanArmed.expiresAt - Date.now()) / ui.scanArmed.ttlMs));
-    if (countdownBar) countdownBar.style.transform = `scaleX(${ratio.toFixed(4)})`;
+    if (!wasArmed || prevArmedAt !== armedAtKey) {
+      if (scanBtn.dataset) scanBtn.dataset.armedAt = armedAtKey;
+      const vars = getArmStyleVars({ phase: 'armed', ...ui.scanArmed });
+      for (const [prop, val] of Object.entries(vars)) {
+        if (val === null) {
+          scanBtn.style?.removeProperty?.(prop);
+        } else {
+          scanBtn.style?.setProperty?.(prop, val);
+        }
+      }
+    }
     progWrap.classList.remove('is-active');
     progBar.style.width = '0%';
   } else {
@@ -262,7 +308,9 @@ export function renderHeader(ui, byId, { applyScanConfigToInputs, onScanArmedCle
     }
     scanBtn.disabled = false;
     scanBtn.classList.remove('scanning', 'armed');
-    if (countdownBar) countdownBar.style.transform = 'scaleX(0)';
+    if (scanBtn.dataset) delete scanBtn.dataset.armedAt;
+    scanBtn.style?.removeProperty?.('--agy-arm-ms');
+    scanBtn.style?.removeProperty?.('--agy-arm-delay');
     scanLabel.textContent = devices.length > 0 ? 'Refresh' : 'Scan';
     progWrap.classList.remove('is-active');
     progBar.style.width = '0%';
@@ -276,6 +324,27 @@ export function renderHeader(ui, byId, { applyScanConfigToInputs, onScanArmedCle
   }
 
   renderSortBar(ui, byId);
+}
+
+function captureInputSelection(listEl, ip, selector) {
+  if (!ip) return null;
+  const input = listEl.querySelector(`.device-card[data-ip="${cssEscape(ip)}"] ${selector}`);
+  if (!input) return null;
+  return {
+    value: input.value,
+    selStart: input.selectionStart,
+    selEnd: input.selectionEnd,
+  };
+}
+
+function restoreInputFocus(listEl, ip, selector, captured) {
+  if (!ip) return;
+  const restored = listEl.querySelector(`.device-card[data-ip="${cssEscape(ip)}"] ${selector}`);
+  if (!restored) return;
+  restored.focus();
+  if (captured && captured.selStart !== null && captured.selEnd !== null) {
+    restored.setSelectionRange(captured.selStart, captured.selEnd);
+  }
 }
 
 export function renderDevices(ui, byId) {
@@ -296,41 +365,21 @@ export function renderDevices(ui, byId) {
   emptyEl.classList.add('hidden');
   listEl.classList.remove('hidden');
 
-  const activeNickInput = ui.editingIp
-    ? listEl.querySelector(`.device-card[data-ip="${cssEscape(ui.editingIp)}"] .nick-input`)
-    : null;
-  const nickSelStart = activeNickInput ? activeNickInput.selectionStart : null;
-  const nickSelEnd = activeNickInput ? activeNickInput.selectionEnd : null;
-  if (activeNickInput) {
-    ui.editingDraft = activeNickInput.value;
+  const nickCaptured = captureInputSelection(listEl, ui.editingIp, '.nick-input');
+  if (nickCaptured) {
+    ui.editingDraft = nickCaptured.value;
   }
 
-  const activeLocInput = ui.editingLocationIp
-    ? listEl.querySelector(`.device-card[data-ip="${cssEscape(ui.editingLocationIp)}"] .loc-input`)
-    : null;
-  const locSelStart = activeLocInput ? activeLocInput.selectionStart : null;
-  const locSelEnd = activeLocInput ? activeLocInput.selectionEnd : null;
-  if (activeLocInput) {
-    ui.editingLocationDraft = activeLocInput.value;
+  const locCaptured = captureInputSelection(listEl, ui.editingLocationIp, '.loc-input');
+  if (locCaptured) {
+    ui.editingLocationDraft = locCaptured.value;
   }
 
   listEl.innerHTML = devices.map((dev) => buildCardHtml(dev, ui)).join('');
 
   if (ui.editingIp) {
-    const restored = listEl.querySelector(`.device-card[data-ip="${cssEscape(ui.editingIp)}"] .nick-input`);
-    if (restored) {
-      restored.focus();
-      if (nickSelStart !== null && nickSelEnd !== null) {
-        restored.setSelectionRange(nickSelStart, nickSelEnd);
-      }
-    }
+    restoreInputFocus(listEl, ui.editingIp, '.nick-input', nickCaptured);
   } else if (ui.editingLocationIp) {
-    const restored = listEl.querySelector(`.device-card[data-ip="${cssEscape(ui.editingLocationIp)}"] .loc-input`);
-    if (restored) {
-      restored.focus();
-      if (locSelStart !== null && locSelEnd !== null) {
-        restored.setSelectionRange(locSelStart, locSelEnd);
-      }
-    }
+    restoreInputFocus(listEl, ui.editingLocationIp, '.loc-input', locCaptured);
   }
 }

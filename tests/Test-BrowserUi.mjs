@@ -1,59 +1,38 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-
 import { fileURLToPath } from 'node:url';
 
+import { readSidecarVersion } from '../shared/js/sidecarBootstrap.mjs';
 import {
-  createEnvGuard,
   launchBrowser,
   resolveChromiumExecutable,
   shouldFailOnMissingBrowser,
   waitUntil,
 } from '../shared/test/headlessBrowser.mjs';
 import { runOrderedSubtests } from '../shared/test/orderGuard.mjs';
-import { startSidecar } from '../sidecars/scanner/main.mjs';
+import {
+  createZwSidecarEnvGuard,
+  makeMockZwDevice,
+  withIsolatedZwSidecar,
+} from './lib/zwSidecarTestHarness.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const MANIFEST_VERSION = String(
-  JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'plugin.json'), 'utf8')).version || ''
-).trim().replace(/^[vV]/, '');
-const EXPECTED_PANEL_VERSION = `v${MANIFEST_VERSION}`;
+const EXPECTED_PANEL_VERSION = readSidecarVersion(path.resolve(__dirname, '..', 'sidecars', 'scanner'));
+assert.match(EXPECTED_PANEL_VERSION, /^v\d+\.\d+\.\d+/);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function makeDevice(ip, overrides = {}) {
-  return {
-    isZw: true,
-    ip,
-    online: true,
-    supportsDiscover: true,
-    mac: 'AA:BB:CC:DD:EE:01',
-    hostname: 'esp-node',
-    location: 'Lab',
-    project: 'ESPZWApplianceT2',
-    version: '1.2.3',
-    buildTime: 'Dec 20 2026 10:00:00',
-    runningSlot: 0,
-    bootSerial: '11223344',
-    latencyMs: 12,
-    lastSeenAt: new Date().toISOString(),
-    ...overrides,
-  };
-}
-
 function createDevicesFixture() {
   return [
-    makeDevice('192.168.1.20', {
+    makeMockZwDevice('192.168.1.20', {
       mac: 'AA:BB:CC:DD:EE:20',
       hostname: 'beta-node',
       location: 'Kitchen',
       bootSerial: 'BBBB2222',
       latencyMs: 18,
     }),
-    makeDevice('192.168.1.10', {
+    makeMockZwDevice('192.168.1.10', {
       mac: 'AA:BB:CC:DD:EE:10',
       hostname: 'alpha-node',
       location: 'Garage',
@@ -63,8 +42,7 @@ function createDevicesFixture() {
   ];
 }
 
-async function withIsolatedZwSidecar({ token, seedDevices = false } = {}, fn) {
-  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zw-browser-ui-'));
+async function withBrowserSidecar({ seedDevices = false } = {}, fn) {
   const openCalls = [];
   const locationCalls = [];
   const rebootExecuteCalls = [];
@@ -74,14 +52,8 @@ async function withIsolatedZwSidecar({ token, seedDevices = false } = {}, fn) {
   let releaseSlowScan = null;
 
   const devicesFixture = createDevicesFixture();
-  if (seedDevices) {
-    const knownDevices = {};
-    for (const dev of devicesFixture) {
-      knownDevices[dev.ip] = { ...dev };
-    }
-    fs.writeFileSync(
-      path.join(dataDir, 'state.json'),
-      JSON.stringify({
+  const seedState = seedDevices
+    ? {
         version: 2,
         scanConfig: { prefix: '192.168.1', start: 1, end: 254 },
         sortRules: [{ key: 'ip', dir: 'asc' }],
@@ -89,112 +61,105 @@ async function withIsolatedZwSidecar({ token, seedDevices = false } = {}, fn) {
         lastScanDurationMs: 25,
         nicknames: {},
         macNicknames: {},
-        knownDevices,
+        knownDevices: Object.fromEntries(devicesFixture.map((dev) => [dev.ip, { ...dev }])),
         lastScanIps: devicesFixture.map((d) => d.ip),
-      }),
-      'utf-8'
-    );
-  }
+      }
+    : null;
 
-  const sidecar = await startSidecar({
-    dataDir,
-    autoRun: false,
-    enableAutoRefresh: false,
-    deps: {
-      detectDefaultScanConfig: () => ({ prefix: '192.168.1', start: 1, end: 254 }),
-      scanIps: async (targetIps, { onDevice, onProgress, shouldCancel }) => {
-        if (scanMode === 'slow') {
-          onProgress?.({ scanned: 1, total: targetIps.length, foundCount: 0 });
+  return withIsolatedZwSidecar(
+    {
+      tempPrefix: 'zw-browser-ui-',
+      autoRun: false,
+      enableAutoRefresh: false,
+      seedState,
+      deps: {
+        detectDefaultScanConfig: () => ({ prefix: '192.168.1', start: 1, end: 254 }),
+        scanIps: async (targetIps, { onDevice, onProgress, shouldCancel }) => {
+          if (scanMode === 'slow') {
+            onProgress?.({ scanned: 1, total: targetIps.length, foundCount: 0 });
+            await new Promise((resolve) => {
+              releaseSlowScan = resolve;
+              const poll = setInterval(() => {
+                if (shouldCancel?.()) {
+                  clearInterval(poll);
+                  resolve();
+                }
+              }, 25);
+            });
+            return [];
+          }
+          const found = [];
+          for (let i = 0; i < devicesFixture.length; i += 1) {
+            if (shouldCancel?.()) break;
+            const dev = devicesFixture[i];
+            found.push(dev);
+            onDevice?.(dev);
+            onProgress?.({ scanned: Math.min(i + 1, targetIps.length), total: targetIps.length, foundCount: found.length });
+          }
+          onProgress?.({ scanned: targetIps.length, total: targetIps.length, foundCount: found.length });
+          return found;
+        },
+        probeAppliance: async (ip) => {
+          const hit = devicesFixture.find((d) => d.ip === ip);
+          return hit ? { ...hit } : { isZw: false, ip };
+        },
+        updateApplianceLocation: async (ip, location) => {
+          locationCalls.push({ ip, location });
+          const dev = devicesFixture.find((d) => d.ip === ip);
+          if (dev) dev.location = location;
+          return { ok: true, device: dev ? { ...dev } : null };
+        },
+        prepareReboot: async (ip) => {
+          if (failNextRebootPrepare) {
+            failNextRebootPrepare = false;
+            throw new Error('Device busy');
+          }
+          const dev = devicesFixture.find((d) => d.ip === ip);
+          return dev?.bootSerial || 'DEADBEEF';
+        },
+        triggerReboot: async (ip, bootSerial) => {
+          rebootExecuteCalls.push({ ip, bootSerial });
+        },
+        waitForRebootCompletion: async (ip) => {
           await new Promise((resolve) => {
-            releaseSlowScan = resolve;
-            const poll = setInterval(() => {
-              if (shouldCancel?.()) {
-                clearInterval(poll);
-                resolve();
-              }
-            }, 25);
+            releaseReboot = resolve;
           });
-          return [];
-        }
-        const found = [];
-        for (let i = 0; i < devicesFixture.length; i += 1) {
-          if (shouldCancel?.()) break;
-          const dev = devicesFixture[i];
-          found.push(dev);
-          onDevice?.(dev);
-          onProgress?.({ scanned: Math.min(i + 1, targetIps.length), total: targetIps.length, foundCount: found.length });
-        }
-        onProgress?.({ scanned: targetIps.length, total: targetIps.length, foundCount: found.length });
-        return found;
+          const dev = devicesFixture.find((d) => d.ip === ip);
+          return { rebooted: true, device: { ...dev, bootSerial: '99998888', online: true } };
+        },
+        openExternalHttpUrl: (ip, subPath) => {
+          openCalls.push({ ip, subPath });
+          return { ok: true, url: `http://${ip}${subPath}` };
+        },
       },
-      probeAppliance: async (ip) => {
-        const hit = devicesFixture.find((d) => d.ip === ip);
-        return hit ? { ...hit } : { isZw: false, ip };
-      },
-      updateApplianceLocation: async (ip, location) => {
-        locationCalls.push({ ip, location });
-        const dev = devicesFixture.find((d) => d.ip === ip);
-        if (dev) dev.location = location;
-        return { ok: true, device: dev ? { ...dev } : null };
-      },
-      prepareReboot: async (ip) => {
-        if (failNextRebootPrepare) {
-          failNextRebootPrepare = false;
-          throw new Error('Device busy');
-        }
-        const dev = devicesFixture.find((d) => d.ip === ip);
-        return dev?.bootSerial || 'DEADBEEF';
-      },
-      triggerReboot: async (ip, bootSerial) => {
-        rebootExecuteCalls.push({ ip, bootSerial });
-      },
-      waitForRebootCompletion: async (ip) => {
-        await new Promise((resolve) => {
-          releaseReboot = resolve;
-        });
-        const dev = devicesFixture.find((d) => d.ip === ip);
-        return { rebooted: true, device: { ...dev, bootSerial: '99998888', online: true } };
-      },
-      openExternalHttpUrl: (ip, subPath) => {
-        openCalls.push({ ip, subPath });
-        return { ok: true, url: `http://${ip}${subPath}` };
-      },
-    },
-  });
-
-  const server = await sidecar.app.run();
-  const baseUrl = `http://127.0.0.1:${server.address().port}/?token=${encodeURIComponent(token)}`;
-
-  try {
-    return await fn({
-      sidecar,
-      baseUrl,
-      dataDir,
-      devicesFixture,
-      openCalls,
-      locationCalls,
-      rebootExecuteCalls,
-      setScanMode: (mode) => {
-        scanMode = mode;
-      },
-      setFailNextRebootPrepare: (value) => {
-        failNextRebootPrepare = Boolean(value);
-      },
-      releaseReboot: () => {
+      onCleanup: () => {
         releaseReboot?.();
-      },
-      releaseSlowScan: () => {
         releaseSlowScan?.();
       },
-    });
-  } finally {
-    releaseReboot?.();
-    releaseSlowScan?.();
-    const stopPromise = sidecar.stop('test');
-    server.closeAllConnections?.();
-    await stopPromise;
-    fs.rmSync(dataDir, { recursive: true, force: true });
-  }
+    },
+    ({ sidecar, panelUrl, dataDir }) =>
+      fn({
+        sidecar,
+        baseUrl: panelUrl,
+        dataDir,
+        devicesFixture,
+        openCalls,
+        locationCalls,
+        rebootExecuteCalls,
+        setScanMode: (mode) => {
+          scanMode = mode;
+        },
+        setFailNextRebootPrepare: (value) => {
+          failNextRebootPrepare = Boolean(value);
+        },
+        releaseReboot: () => {
+          releaseReboot?.();
+        },
+        releaseSlowScan: () => {
+          releaseSlowScan?.();
+        },
+      }),
+  );
 }
 
 test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', async (t) => {
@@ -207,18 +172,8 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
     return;
   }
 
-  const envGuard = createEnvGuard([
-    'ANTIGRAVITY_LS_ADDRESS',
-    'ANTIGRAVITY_CSRF_TOKEN',
-    'ANTIGRAVITY_SIDECAR_WEB_PORT',
-    'ANTIGRAVITY_SIDECAR_UI_TOKEN',
-  ]);
   const token = 'zw-browser-secret';
-  process.env.ANTIGRAVITY_LS_ADDRESS = '127.0.0.1:1';
-  process.env.ANTIGRAVITY_CSRF_TOKEN = 'zw-csrf';
-  process.env.ANTIGRAVITY_SIDECAR_WEB_PORT = '0';
-  process.env.ANTIGRAVITY_SIDECAR_UI_TOKEN = token;
-
+  const envGuard = createZwSidecarEnvGuard({ token });
   const browser = await launchBrowser({ executablePath: browserExe, viewport: { width: 420, height: 800 } });
 
   try {
@@ -228,7 +183,7 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
         {
           name: 'empty state, theme & POST auth, range controls & invalid prefix toast',
           fn: async () => {
-            await withIsolatedZwSidecar({ token, seedDevices: false }, async ({ baseUrl }) => {
+            await withBrowserSidecar({ seedDevices: false }, async ({ baseUrl }) => {
               await browser.withPage('zw-browser-ui-range', async (page) => {
                 await page.goto(baseUrl);
                 await page.waitForText('#summary-badge', 'Ready');
@@ -255,6 +210,13 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
                 assert.equal(await page.getValue('#range-end'), '20');
                 assert.equal(await page.isVisible('#range-reset'), true);
 
+                // Paste-safe regression (ZW-11): bare /24 prefix and plain octet paste must not clobber bounds or throw
+                await page.paste('#range-prefix', '10.0.0');
+                assert.equal(await page.getValue('#range-start'), '10');
+                assert.equal(await page.getValue('#range-end'), '20');
+                await page.paste('#range-start', '42');
+                assert.equal(await page.getValue('#range-start'), '10');
+
                 await page.wheel('#range-start', -120);
                 assert.equal(await page.getValue('#range-start'), '11');
                 await page.wheel('#range-start', -120, { shift: true });
@@ -274,6 +236,9 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
                 await page.fill('#range-prefix', '999.999.1');
                 await page.click('#scan-btn');
                 await page.waitForSelector('#toast', { visible: true, timeoutMs: 4000 });
+                assert.equal(await page.hasClass('#toast', 'agy-toast'), true);
+                assert.equal(await page.hasClass('#toast', 'visible'), true);
+                assert.equal(await page.hasClass('#toast', 'error'), true);
                 assert.match(await page.getText('#toast'), /Invalid IPv4/i);
                 assert.ok(page.networkRequests.some((r) => new URL(r.url).pathname === '/api/scan' && r.status === 400), 'Expected 400 response for invalid subnet prefix');
                 await page.assertClean();
@@ -284,7 +249,7 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
         {
           name: 'live scan, cascading sort bar, reload persistence & offline card guards',
           fn: async () => {
-            await withIsolatedZwSidecar({ token, seedDevices: false }, async ({ baseUrl, devicesFixture }) => {
+            await withBrowserSidecar({ seedDevices: false }, async ({ baseUrl, devicesFixture }) => {
               await browser.withPage('zw-browser-ui-scan-sort', async (page) => {
                 await page.goto(baseUrl);
                 await page.waitForText('#summary-badge', 'Ready');
@@ -361,8 +326,8 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
         {
           name: 'device card edits, Escape/blur race guard, UTF-8 validation, Open UI & Reboot',
           fn: async () => {
-            await withIsolatedZwSidecar(
-              { token, seedDevices: true },
+            await withBrowserSidecar(
+              { seedDevices: true },
               async ({ baseUrl, locationCalls, openCalls, rebootExecuteCalls, releaseReboot, setFailNextRebootPrepare }) => {
                 await browser.withPage('zw-browser-ui-card-actions', async (page) => {
                   await page.goto(baseUrl);
@@ -396,15 +361,31 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
                   assert.equal(openApiStatus, 200);
                   assert.deepEqual(openCalls[0], { ip: '192.168.1.10', subPath: '/config/' });
 
-                  // Two-Click Arm Reboot
-                  await page.click(`${card10} [data-action="reboot"]`);
+                  // Two-Click Arm Reboot (XPROJ-03: agy-confirm-btn, warning tone, agy-recede progress)
+                  const rebootSel = `${card10} [data-action="reboot"]`;
+                  assert.equal(await page.hasClass(rebootSel, 'agy-confirm-btn'), true);
+                  assert.equal(await page.getAttr(rebootSel, 'data-arm-tone'), 'warning');
+                  await page.click(rebootSel);
                   await page.waitFor((sel) => document.querySelector(sel)?.classList.contains('armed'), {
-                    args: [`${card10} [data-action="reboot"]`],
+                    args: [rebootSel],
                     message: 'reboot button armed',
                   });
                   assert.match(await page.getText(`${card10} .reboot-btn-label`), /Confirm/);
+                  const rebootArmMeta = await page.evaluate((sel) => {
+                    const btn = document.querySelector(sel);
+                    const bar = btn?.querySelector('.agy-confirm-progress');
+                    return {
+                      hasBar: Boolean(bar),
+                      animName: bar ? getComputedStyle(bar).animationName : '',
+                      armMs: btn?.style.getPropertyValue('--agy-arm-ms') || '',
+                    };
+                  }, rebootSel);
+                  assert.equal(rebootArmMeta.hasBar, true);
+                  assert.match(rebootArmMeta.animName, /agy-recede/);
+                  assert.ok(rebootArmMeta.armMs.endsWith('ms'), `Expected --agy-arm-ms on armed reboot button, got "${rebootArmMeta.armMs}"`);
+
                   await sleep(300);
-                  await page.click(`${card10} [data-action="reboot"]`);
+                  await page.click(rebootSel);
                   await page.waitForText(`${card10} .status-state`, /Rebooting/);
                   assert.deepEqual(rebootExecuteCalls[0], { ip: '192.168.1.10', bootSerial: 'AAAA1111' });
 
@@ -445,7 +426,7 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
                   page.allowHttpStatus('/api/reboot/prepare', 500);
                   page.allowHttpStatus('/api/reboot/prepare', 502);
                   setFailNextRebootPrepare(true);
-                  await page.click(`${card10} [data-action="reboot"]`);
+                  await page.click(rebootSel);
                   await page.waitForSelector(`${card10} .card-error`, { visible: true });
                   assert.match(await page.getText(`${card10} .card-error-text`), /Device busy/i);
                   await page.click(`${card10} [data-action="dismiss-card-error"]`);
@@ -461,8 +442,8 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
         {
           name: 'slow scan cancel returns UI to idle',
           fn: async () => {
-            await withIsolatedZwSidecar(
-              { token, seedDevices: true },
+            await withBrowserSidecar(
+              { seedDevices: true },
               async ({ baseUrl, sidecar, setScanMode, releaseSlowScan }) => {
                 await browser.withPage('zw-browser-ui-slow-scan', async (page) => {
                   await page.goto(baseUrl);
@@ -470,9 +451,33 @@ test('BrowserUi: full ZW Appliances side-pane workflows in Headless Chromium', a
                   await page.waitFor(() => !document.getElementById('scan-btn')?.disabled, {
                     message: 'scan button enabled after initial refresh',
                   });
+                  assert.equal(await page.hasClass('#scan-btn', 'agy-confirm-btn'), true);
+                  assert.equal(await page.getAttr('#scan-btn', 'data-arm-tone'), 'warning');
+                  assert.equal(await page.getAttr('#scan-btn', 'data-arm-cue'), 'none');
+
                   setScanMode('slow');
                   try {
-                    await page.clickTwoClickArm('#scan-btn', { guardMs: 300 });
+                    await page.click('#scan-btn');
+                    await page.waitFor(() => Boolean(document.querySelector('#scan-btn.armed')), {
+                      message: 'scan button armed on first click',
+                    });
+                    const scanArmMeta = await page.evaluate(() => {
+                      const btn = document.getElementById('scan-btn');
+                      const bar = btn?.querySelector('.agy-confirm-progress');
+                      return {
+                        hasBar: Boolean(bar),
+                        animName: bar ? getComputedStyle(bar).animationName : '',
+                        armMs: btn?.style.getPropertyValue('--agy-arm-ms') || '',
+                        armDelay: btn?.style.getPropertyValue('--agy-arm-delay') || '',
+                      };
+                    });
+                    assert.equal(scanArmMeta.hasBar, true);
+                    assert.match(scanArmMeta.animName, /agy-recede/);
+                    assert.ok(scanArmMeta.armMs.endsWith('ms'), `Expected --agy-arm-ms on armed scan button, got "${scanArmMeta.armMs}"`);
+                    assert.ok(scanArmMeta.armDelay.endsWith('ms'), `Expected --agy-arm-delay on armed scan button, got "${scanArmMeta.armDelay}"`);
+
+                    await sleep(300);
+                    await page.click('#scan-btn');
                     await page.waitForText('#summary-badge', /Scanning/);
                     sidecar.cancelActiveScan();
                     releaseSlowScan();

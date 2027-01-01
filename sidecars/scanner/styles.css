@@ -1,31 +1,13 @@
 /*
  * ZW Appliances Auxiliary Side Pane Styles.
- * Shared base tokens (`--agy-*`) are prepended from shared/ui/themeTokens.css.
+ * Shared base tokens/reset (`--agy-*`) are prepended from shared/ui/themeTokens.css,
+ * and shared confirm/toast components are appended from shared/ui/components.css.
  */
 :root {
-  --zw-bg: var(--agy-bg);
-  --zw-card: var(--agy-surface);
-  --zw-fg: var(--agy-fg);
-  --zw-fg-2: var(--agy-fg-2);
-  --zw-fg-muted: var(--agy-fg-muted);
-  --zw-fg-faint: var(--agy-fg-faint);
-  --zw-border: var(--agy-border);
-  --zw-card-border: var(--agy-card-border);
-  --zw-primary: var(--agy-primary);
-  --zw-primary-fg: var(--agy-primary-fg);
-  --zw-error: var(--agy-error);
   --zw-success: #2e9e5b;
   --zw-warning: #c88719;
   --zw-warning-bg: rgba(200, 135, 25, 0.14);
   --zw-pin: #dc4c3e;
-
-  --zw-hover: var(--agy-hover);
-  --zw-field: var(--agy-field);
-  --zw-badge-bg: var(--agy-badge-bg);
-  --zw-ring: var(--agy-ring);
-
-  --zw-font: var(--agy-font);
-  --zw-mono: var(--agy-mono);
 }
 
 :root[data-theme="dark"] {
@@ -35,33 +17,9 @@
   --zw-pin: #f87171;
 }
 
-* {
-  box-sizing: border-box;
-}
-
 html, body {
-  margin: 0;
-  padding: 0;
-  background: var(--zw-bg);
-  color: var(--zw-fg);
-  font-family: var(--zw-font);
   font-size: 13px;
   line-height: 1.45;
-  -webkit-font-smoothing: antialiased;
-}
-
-button, input, select {
-  font: inherit;
-  color: inherit;
-}
-
-button {
-  cursor: pointer;
-}
-
-button:disabled {
-  cursor: default;
-  opacity: 0.55;
 }
 
 :focus {
@@ -69,7 +27,7 @@ button:disabled {
 }
 
 :focus-visible {
-  outline: 2px solid var(--zw-ring);
+  outline: 2px solid var(--agy-ring);
   outline-offset: 1px;
 }
 
@@ -84,41 +42,22 @@ button:disabled {
   position: sticky;
   top: 0;
   z-index: 10;
-  background: var(--zw-bg);
-  border-bottom: 1px solid var(--zw-border);
+  background: var(--agy-bg);
+  border-bottom: 1px solid var(--agy-border);
   padding: 12px 14px 10px;
 }
 
 .title-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
   margin-bottom: 9px;
   flex-wrap: wrap;
 }
 
 .title-group {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  min-width: 0;
   gap: 8px;
 }
 
 .title {
-  margin: 0;
   font-size: 14px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.title-version {
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--zw-fg-muted);
-  white-space: nowrap;
-  flex-shrink: 0;
 }
 
 .summary-badge {
@@ -126,13 +65,13 @@ button:disabled {
   font-weight: 500;
   padding: 1px 7px;
   border-radius: 999px;
-  background: var(--zw-badge-bg);
-  color: var(--zw-fg-muted);
+  background: var(--agy-badge-bg);
+  color: var(--agy-fg-muted);
 }
 
 .last-scan {
   font-size: 11px;
-  color: var(--zw-fg-muted);
+  color: var(--agy-fg-muted);
 }
 
 .range-bar {
@@ -147,15 +86,15 @@ button:disabled {
   align-items: center;
   flex: 1 1 210px;
   min-width: 0;
-  background: var(--zw-field);
-  border: 1px solid var(--zw-border);
+  background: var(--agy-field);
+  border: 1px solid var(--agy-border);
   border-radius: var(--r-md);
   padding: 2px 6px;
   gap: 2px;
 }
 
 .range-group:focus-within {
-  border-color: var(--zw-primary);
+  border-color: var(--agy-primary);
 }
 
 .range-prefix {
@@ -163,7 +102,7 @@ button:disabled {
   min-width: 72px;
   border: none;
   background: transparent;
-  font-family: var(--zw-mono);
+  font-family: var(--agy-mono);
   font-size: 12px;
   padding: 4px 2px;
   text-align: right;
@@ -171,9 +110,9 @@ button:disabled {
 
 .range-dot,
 .range-sep {
-  font-family: var(--zw-mono);
+  font-family: var(--agy-mono);
   font-size: 12px;
-  color: var(--zw-fg-muted);
+  color: var(--agy-fg-muted);
   user-select: none;
 }
 
@@ -184,9 +123,9 @@ button:disabled {
 .range-octet {
   width: 42px;
   border: none;
-  background: color-mix(in srgb, var(--zw-bg) 55%, transparent);
+  background: color-mix(in srgb, var(--agy-bg) 55%, transparent);
   border-radius: var(--r-sm);
-  font-family: var(--zw-mono);
+  font-family: var(--agy-mono);
   font-size: 12px;
   padding: 3px 4px;
   text-align: center;
@@ -202,8 +141,8 @@ button:disabled {
 .range-all-btn {
   margin-left: auto;
   border: none;
-  background: var(--zw-badge-bg);
-  color: var(--zw-fg-muted);
+  background: var(--agy-badge-bg);
+  color: var(--agy-fg-muted);
   font-size: 11px;
   font-weight: 500;
   padding: 2px 6px;
@@ -211,13 +150,11 @@ button:disabled {
 }
 
 .range-all-btn:hover {
-  color: var(--zw-fg);
-  background: var(--zw-hover);
+  color: var(--agy-fg);
+  background: var(--agy-hover);
 }
 
 .scan-btn {
-  position: relative;
-  overflow: hidden;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -225,42 +162,22 @@ button:disabled {
   min-width: 94px;
   border: none;
   border-radius: var(--r-md);
-  background: var(--zw-primary);
-  color: var(--zw-primary-fg);
+  background: var(--agy-primary-solid);
+  color: var(--agy-primary-fg);
   font-size: 12px;
   font-weight: 500;
   padding: 6px 12px;
   white-space: nowrap;
   user-select: none;
-  transition: filter 120ms ease, background 120ms ease, color 120ms ease;
+  transition: background 120ms ease, color 120ms ease;
 }
 
-.scan-btn:hover:not(:disabled) {
-  filter: brightness(1.08);
+.scan-btn:hover:not(:disabled):not(.armed) {
+  background: var(--agy-primary);
 }
 
 .scan-btn.armed {
-  background: var(--zw-warning-bg);
-  color: var(--zw-fg);
-  font-weight: 600;
   box-shadow: inset 0 0 0 1px var(--zw-warning);
-}
-
-.scan-btn.armed:hover:not(:disabled) {
-  filter: none;
-  background: color-mix(in srgb, var(--zw-warning) 26%, transparent);
-}
-
-.scan-countdown-bar {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  height: 3px;
-  width: 100%;
-  background: var(--zw-warning);
-  transform-origin: left center;
-  transform: scaleX(0);
-  pointer-events: none;
 }
 
 .scan-btn.scanning .scan-icon {
@@ -291,7 +208,7 @@ button:disabled {
 .scan-progress-bar {
   height: 100%;
   width: 0%;
-  background: var(--zw-primary);
+  background: var(--agy-primary);
   transition: width 160ms linear;
 }
 
@@ -303,20 +220,20 @@ button:disabled {
   gap: 4px;
   margin-top: 8px;
   padding-top: 7px;
-  border-top: 1px solid var(--zw-border);
+  border-top: 1px solid var(--agy-border);
 }
 
 .sort-bar-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--zw-fg-muted);
+  color: var(--agy-fg-muted);
   margin-right: 1px;
   flex: 0 0 auto;
 }
 
 .sort-sep {
-  color: var(--zw-fg-faint);
+  color: var(--agy-fg-faint);
   font-size: 12px;
   line-height: 1;
   user-select: none;
@@ -326,8 +243,8 @@ button:disabled {
 .sort-pill {
   display: inline-flex;
   align-items: stretch;
-  background: var(--zw-field);
-  border: 1px solid var(--zw-border);
+  background: var(--agy-field);
+  border: 1px solid var(--agy-border);
   border-radius: var(--r-sm);
   overflow: hidden;
   min-height: 22px;
@@ -335,8 +252,8 @@ button:disabled {
 }
 
 .sort-pill:focus-within {
-  border-color: var(--zw-primary);
-  box-shadow: 0 0 0 1px var(--zw-ring);
+  border-color: var(--agy-primary);
+  box-shadow: 0 0 0 1px var(--agy-ring);
 }
 
 .sort-key-wrap {
@@ -347,18 +264,18 @@ button:disabled {
   padding: 2px 5px 2px 6px;
   font-size: 11.5px;
   font-weight: 500;
-  color: var(--zw-fg);
+  color: var(--agy-fg);
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
 }
 
 .sort-key-wrap:hover {
-  background: var(--zw-hover);
+  background: var(--agy-hover);
 }
 
 .sort-key-caret {
-  color: var(--zw-fg-muted);
+  color: var(--agy-fg-muted);
   flex: 0 0 auto;
 }
 
@@ -379,8 +296,8 @@ button:disabled {
 }
 
 .sort-key-select option {
-  background: var(--zw-card);
-  color: var(--zw-fg);
+  background: var(--agy-surface);
+  color: var(--agy-fg);
 }
 
 .sort-dir-btn,
@@ -389,7 +306,7 @@ button:disabled {
   align-items: center;
   justify-content: center;
   border: none;
-  border-left: 1px solid var(--zw-border);
+  border-left: 1px solid var(--agy-border);
   background: transparent;
   padding: 0 5px;
   font-size: 11.5px;
@@ -398,25 +315,25 @@ button:disabled {
 }
 
 .sort-dir-btn {
-  font-family: var(--zw-mono);
+  font-family: var(--agy-mono);
   font-weight: 600;
-  color: var(--zw-primary);
+  color: var(--agy-primary);
   min-width: 19px;
 }
 
 .sort-dir-btn:hover {
-  background: var(--zw-hover);
+  background: var(--agy-hover);
 }
 
 .sort-rm-btn {
-  color: var(--zw-fg-muted);
+  color: var(--agy-fg-muted);
   font-size: 12.5px;
   padding: 0 4px;
 }
 
 .sort-rm-btn:hover {
-  background: color-mix(in srgb, var(--zw-error) 14%, transparent);
-  color: var(--zw-error);
+  background: color-mix(in srgb, var(--agy-error) 14%, transparent);
+  color: var(--agy-error);
 }
 
 .sort-add-btn {
@@ -425,10 +342,10 @@ button:disabled {
   justify-content: center;
   width: 22px;
   height: 22px;
-  border: 1px dashed var(--zw-border);
+  border: 1px dashed var(--agy-border);
   border-radius: var(--r-sm);
   background: transparent;
-  color: var(--zw-fg-muted);
+  color: var(--agy-fg-muted);
   font-size: 13px;
   font-weight: 500;
   line-height: 1;
@@ -438,25 +355,9 @@ button:disabled {
 
 .sort-add-btn:hover {
   border-style: solid;
-  border-color: var(--zw-fg-muted);
-  background: var(--zw-hover);
-  color: var(--zw-fg);
-}
-
-/* ---------- Toast ---------- */
-.toast {
-  margin: 10px 14px 0;
-  padding: 7px 10px;
-  border-radius: var(--r-md);
-  font-size: 12px;
-  background: color-mix(in srgb, var(--zw-error) 14%, var(--zw-card));
-  border: 1px solid color-mix(in srgb, var(--zw-error) 40%, transparent);
-  color: var(--zw-fg);
-}
-
-.toast.is-info {
-  background: color-mix(in srgb, var(--zw-primary) 13%, var(--zw-card));
-  border-color: color-mix(in srgb, var(--zw-primary) 38%, transparent);
+  border-color: var(--agy-fg-muted);
+  background: var(--agy-hover);
+  color: var(--agy-fg);
 }
 
 /* ---------- Main Content & Device Cards ---------- */
@@ -469,15 +370,15 @@ button:disabled {
   margin-top: 28px;
   padding: 20px 16px;
   text-align: center;
-  border: 1px dashed var(--zw-border);
+  border: 1px dashed var(--agy-border);
   border-radius: var(--r-lg);
-  color: var(--zw-fg-muted);
+  color: var(--agy-fg-muted);
 }
 
 .empty-title {
   font-size: 13px;
   font-weight: 600;
-  color: var(--zw-fg);
+  color: var(--agy-fg);
   margin-bottom: 6px;
 }
 
@@ -487,9 +388,8 @@ button:disabled {
 }
 
 .empty-desc code {
-  font-family: var(--zw-mono);
   font-size: 11px;
-  background: var(--zw-badge-bg);
+  background: var(--agy-badge-bg);
   padding: 1px 4px;
   border-radius: var(--r-sm);
 }
@@ -501,8 +401,8 @@ button:disabled {
 }
 
 .device-card {
-  background: var(--zw-card);
-  border: 1px solid var(--zw-card-border);
+  background: var(--agy-surface);
+  border: 1px solid var(--agy-card-border);
   border-radius: var(--r-lg);
   padding: 10px 12px;
   display: flex;
@@ -545,7 +445,7 @@ button:disabled {
   text-align: left;
   font-size: 13px;
   font-weight: 600;
-  color: var(--zw-fg);
+  color: var(--agy-fg);
   min-width: 0;
 }
 
@@ -556,26 +456,26 @@ button:disabled {
 }
 
 .nick-primary.is-host {
-  font-family: var(--zw-mono);
+  font-family: var(--agy-mono);
   font-size: 12.5px;
 }
 
 .nick-host-prefix {
   font-weight: 400;
   font-size: 12px;
-  color: var(--zw-fg-muted);
+  color: var(--agy-fg-muted);
   white-space: nowrap;
 }
 
 .nick-display.is-empty {
   font-weight: 400;
   font-size: 12px;
-  color: var(--zw-fg-faint);
+  color: var(--agy-fg-faint);
 }
 
 .nick-display:hover:not(:disabled) {
-  background: var(--zw-hover);
-  border-color: var(--zw-border);
+  background: var(--agy-hover);
+  border-color: var(--agy-border);
 }
 
 .nick-display:disabled {
@@ -586,7 +486,7 @@ button:disabled {
   opacity: 0;
   flex: 0 0 auto;
   align-self: center;
-  color: var(--zw-fg-muted);
+  color: var(--agy-fg-muted);
   transition: opacity 100ms ease;
 }
 
@@ -607,20 +507,20 @@ button:disabled {
   background: transparent;
   font-size: 11.5px;
   font-weight: 500;
-  color: var(--zw-fg-2);
+  color: var(--agy-fg-2);
   min-width: 0;
 }
 
 .loc-btn.is-empty {
   font-weight: 400;
   font-size: 12px;
-  color: var(--zw-fg-faint);
+  color: var(--agy-fg-faint);
 }
 
 .loc-btn:hover:not(:disabled) {
-  background: var(--zw-hover);
-  border-color: var(--zw-border);
-  color: var(--zw-fg);
+  background: var(--agy-hover);
+  border-color: var(--agy-border);
+  color: var(--agy-fg);
 }
 
 .loc-btn:disabled {
@@ -633,7 +533,7 @@ button:disabled {
 }
 
 .loc-btn.is-empty .loc-pin-icon {
-  color: var(--zw-fg-faint);
+  color: var(--agy-fg-faint);
 }
 
 .loc-text {
@@ -645,7 +545,7 @@ button:disabled {
 .loc-edit-icon {
   opacity: 0;
   flex: 0 0 auto;
-  color: var(--zw-fg-muted);
+  color: var(--agy-fg-muted);
   transition: opacity 100ms ease;
 }
 
@@ -668,13 +568,13 @@ button:disabled {
   font-size: 11.5px;
   font-weight: 500;
   border-radius: var(--r-sm);
-  border: 1px solid var(--zw-primary);
-  background: var(--zw-bg);
-  color: var(--zw-fg);
+  border: 1px solid var(--agy-primary);
+  background: var(--agy-bg);
+  color: var(--agy-fg);
 }
 
 .loc-input.is-invalid {
-  border-color: var(--zw-error);
+  border-color: var(--agy-error);
 }
 
 .nick-input {
@@ -685,9 +585,9 @@ button:disabled {
   font-size: 13px;
   font-weight: 500;
   border-radius: var(--r-sm);
-  border: 1px solid var(--zw-primary);
-  background: var(--zw-bg);
-  color: var(--zw-fg);
+  border: 1px solid var(--agy-primary);
+  background: var(--agy-bg);
+  color: var(--agy-fg);
 }
 
 /* Status + `/` link pill */
@@ -700,16 +600,16 @@ button:disabled {
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 500;
-  background: var(--zw-field);
-  border: 1px solid var(--zw-border);
-  color: var(--zw-fg);
+  background: var(--agy-field);
+  border: 1px solid var(--agy-border);
+  color: var(--agy-fg);
   white-space: nowrap;
   transition: background 120ms ease, border-color 120ms ease;
 }
 
 .status-link:hover {
-  background: var(--zw-hover);
-  border-color: color-mix(in srgb, var(--zw-primary) 55%, var(--zw-border));
+  background: var(--agy-hover);
+  border-color: color-mix(in srgb, var(--agy-primary) 55%, var(--agy-border));
 }
 
 .status-dot {
@@ -717,7 +617,7 @@ button:disabled {
   height: 7px;
   border-radius: 50%;
   flex: 0 0 auto;
-  background: var(--zw-fg-faint);
+  background: var(--agy-fg-faint);
 }
 
 .status-online .status-dot {
@@ -735,18 +635,18 @@ button:disabled {
 }
 
 .status-state.is-latency {
-  font-family: var(--zw-mono);
+  font-family: var(--agy-mono);
   font-size: 11px;
-  color: var(--zw-fg-muted);
+  color: var(--agy-fg-muted);
 }
 
 .status-ip {
-  font-family: var(--zw-mono);
+  font-family: var(--agy-mono);
   font-size: 11.5px;
 }
 
 .status-ext {
-  color: var(--zw-fg-muted);
+  color: var(--agy-fg-muted);
   font-size: 11px;
 }
 
@@ -770,32 +670,32 @@ button:disabled {
 
 .proj-badge {
   display: inline-block;
-  font-family: var(--zw-mono);
+  font-family: var(--agy-mono);
   font-size: 11.5px;
   font-weight: 600;
   padding: 1px 6px;
   border-radius: var(--r-sm);
-  background: color-mix(in srgb, var(--zw-primary) 13%, transparent);
-  color: var(--zw-fg);
-  border: 1px solid color-mix(in srgb, var(--zw-primary) 26%, transparent);
+  background: color-mix(in srgb, var(--agy-primary) 13%, transparent);
+  color: var(--agy-fg);
+  border: 1px solid color-mix(in srgb, var(--agy-primary) 26%, transparent);
 }
 
 .proj-badge.is-unknown {
-  background: var(--zw-badge-bg);
+  background: var(--agy-badge-bg);
   border-color: transparent;
-  color: var(--zw-fg-muted);
+  color: var(--agy-fg-muted);
 }
 
 .ver-text {
-  font-family: var(--zw-mono);
+  font-family: var(--agy-mono);
   font-size: 11.5px;
   font-weight: 500;
-  color: var(--zw-fg-2);
+  color: var(--agy-fg-2);
 }
 
 .build-text {
   font-size: 11px;
-  color: var(--zw-fg-muted);
+  color: var(--agy-fg-muted);
   white-space: nowrap;
 }
 
@@ -818,9 +718,9 @@ button:disabled {
   font-size: 11.5px;
   font-weight: 500;
   border-radius: var(--r-md);
-  border: 1px solid var(--zw-border);
-  background: var(--zw-field);
-  color: var(--zw-fg-2);
+  border: 1px solid var(--agy-border);
+  background: var(--agy-field);
+  color: var(--agy-fg-2);
   transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
   user-select: none;
 }
@@ -832,21 +732,10 @@ button:disabled {
 }
 
 .config-btn:hover:not(:disabled),
-.reboot-btn:hover:not(:disabled) {
-  background: var(--zw-hover);
-  color: var(--zw-fg);
-  border-color: color-mix(in srgb, var(--zw-fg) 24%, transparent);
-}
-
-.reboot-btn.armed {
-  background: var(--zw-warning-bg);
-  border-color: var(--zw-warning);
-  color: var(--zw-fg);
-  font-weight: 600;
-}
-
-.reboot-btn.armed:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--zw-warning) 26%, transparent);
+.reboot-btn:hover:not(:disabled):not(.armed) {
+  background: var(--agy-hover);
+  color: var(--agy-fg);
+  border-color: color-mix(in srgb, var(--agy-fg) 24%, transparent);
 }
 
 .reboot-btn-sizer,
@@ -866,22 +755,6 @@ button:disabled {
   z-index: 1;
 }
 
-.reboot-countdown-bar {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  height: 3px;
-  width: 100%;
-  background: var(--zw-warning);
-  transform-origin: left center;
-  transform: scaleX(0);
-  pointer-events: none;
-}
-
-.reboot-btn.armed .reboot-countdown-bar {
-  opacity: 1;
-}
-
 /* Inline per-entry error banner at bottom of card */
 .card-error {
   position: relative;
@@ -895,9 +768,9 @@ button:disabled {
   border-radius: var(--r-sm);
   font-size: 11.5px;
   line-height: 1.35;
-  background: color-mix(in srgb, var(--zw-error) 13%, var(--zw-card));
-  border: 1px solid color-mix(in srgb, var(--zw-error) 38%, transparent);
-  color: var(--zw-fg);
+  background: color-mix(in srgb, var(--agy-error) 13%, var(--agy-surface));
+  border: 1px solid color-mix(in srgb, var(--agy-error) 38%, transparent);
+  color: var(--agy-fg);
 }
 
 .card-error-text {
@@ -909,7 +782,7 @@ button:disabled {
   flex: 0 0 auto;
   border: none;
   background: transparent;
-  color: var(--zw-fg-muted);
+  color: var(--agy-fg-muted);
   font-size: 14px;
   line-height: 1;
   padding: 0 2px;
@@ -917,8 +790,8 @@ button:disabled {
 }
 
 .card-error-close:hover {
-  color: var(--zw-fg);
-  background: var(--zw-hover);
+  color: var(--agy-fg);
+  background: var(--agy-hover);
 }
 
 .card-error-bar {
@@ -927,7 +800,7 @@ button:disabled {
   bottom: 0;
   height: 2px;
   width: 100%;
-  background: color-mix(in srgb, var(--zw-error) 80%, transparent);
+  background: color-mix(in srgb, var(--agy-error) 80%, transparent);
   transform-origin: left center;
   transform: scaleX(1);
   pointer-events: none;

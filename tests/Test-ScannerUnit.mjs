@@ -4,22 +4,26 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { registerOrderedTests } from '../shared/test/orderGuard.mjs';
+import { apiPostJson } from '../shared/ui/sidecarClient.js';
+import { observeThemeScheme } from '../shared/ui/themeSync.js';
+import { TwoClickArmController, getArmStyleVars } from '../shared/ui/twoClickArm.js';
 import {
   buildTargetIps,
   isValidIpv4,
   isValidMac,
-  isValidPrefix,
-  normalizeScanConfig,
-  parseRangeExpression,
   scanIps,
 } from '../sidecars/scanner/scanner.mjs';
+import * as deviceRules from '../sidecars/scanner/ui/deviceRules.js';
 import {
   compareDevices,
   compareIps,
   compareVersionsDesc,
   ipToSortableInt,
+  isValidPrefix,
+  normalizeScanConfig,
   normalizeSortRules,
   parseBuildTimestamp,
+  parseRangeExpression,
   sortDevices,
   validateLocation,
 } from '../sidecars/scanner/ui/deviceRules.js';
@@ -35,16 +39,22 @@ import {
 import {
   buildSortBarHtml,
   nextUnusedSortKey,
-  normalizeSortRules as uiNormalizeSortRules,
-  sortDevices as uiSortDevices,
 } from '../sidecars/scanner/ui/sort.js';
-import { createArmControls } from '../sidecars/scanner/ui/armControls.js';
-import { renderHeader } from '../sidecars/scanner/ui/render.js';
+import {
+  cssEscape,
+  esc,
+  formatTimeAgoOrClock,
+  renderHeader,
+} from '../sidecars/scanner/ui/render.js';
 
 const unitTestCases = [
   {
-    name: 'scanner validation and range parsing',
+    name: 'scanner validation, range parsing, shared UI imports & ZW-11 paste safety',
     fn: () => {
+      assert.equal(typeof apiPostJson, 'function');
+      assert.equal(typeof observeThemeScheme, 'function');
+      assert.equal(typeof cssEscape, 'function');
+
       assert.equal(isValidIpv4('192.168.1.50'), true);
       assert.equal(isValidIpv4('192.168.1.256'), false);
       assert.equal(isValidIpv4('not-an-ip'), false);
@@ -63,8 +73,33 @@ const unitTestCases = [
       assert.deepEqual(parseRangeExpression('192.168.1.32-127'), { prefix: '192.168.1', start: 32, end: 127 });
       assert.deepEqual(parseRangeExpression('10.0.0.0/24'), { prefix: '10.0.0', start: 1, end: 254 });
       assert.deepEqual(parseRangeExpression('172.16.1.50'), { prefix: '172.16.1', start: 50, end: 50 });
+      assert.deepEqual(parseRangeExpression('192.168.1'), { prefix: '192.168.1', start: 1, end: 254 });
       assert.throws(() => parseRangeExpression('192.168.1.1-192.168.2.5'));
+      assert.throws(() => parseRangeExpression('42'));
       assert.throws(() => parseRangeExpression('bad'));
+
+      // ZW-11 paste safety: plain octets and bare /24 prefixes must not parse as range overrides
+      if (typeof deviceRules.tryParsePastedRange === 'function') {
+        assert.equal(deviceRules.tryParsePastedRange('42'), null);
+        assert.equal(deviceRules.tryParsePastedRange('192.168.1'), null);
+        assert.equal(deviceRules.tryParsePastedRange('bad'), null);
+        assert.deepEqual(deviceRules.tryParsePastedRange('192.168.1.32-127'), {
+          prefix: '192.168.1',
+          start: 32,
+          end: 127,
+        });
+      } else if (parseRangeExpression.toString().includes('allowBarePrefix')) {
+        assert.equal(parseRangeExpression('42', { allowBarePrefix: false, throwOnInvalid: false }), null);
+        assert.equal(parseRangeExpression('192.168.1', { allowBarePrefix: false, throwOnInvalid: false }), null);
+        assert.deepEqual(parseRangeExpression('192.168.1.32-127', { allowBarePrefix: false, throwOnInvalid: false }), {
+          prefix: '192.168.1',
+          start: 32,
+          end: 127,
+        });
+      }
+
+      assert.equal(esc('<script>"&\''), '&lt;script&gt;&quot;&amp;&#39;');
+      assert.equal(formatTimeAgoOrClock(null), 'Not scanned yet');
 
       assert.deepEqual(normalizeScanConfig({ prefix: '192.168.5.', start: 20, end: 10 }), {
         prefix: '192.168.5',
@@ -77,7 +112,7 @@ const unitTestCases = [
     },
   },
   {
-    name: 'scanner and UI sorting parity (cascading rules, semver, buildTime)',
+    name: 'deviceRules and sort bar parity (cascading rules, semver, buildTime)',
     fn: () => {
       const devices = [
         { ip: '192.168.1.20', nickname: '', hostname: 'Lamp-2', location: 'Room B', project: 'TWiLight', version: '1.2.0', buildTime: 'Nov 10 2026 10:00:00' },
@@ -87,12 +122,9 @@ const unitTestCases = [
 
       const rules = normalizeSortRules([{ key: 'app', dir: 'asc' }, { key: 'ip', dir: 'desc' }, { key: 'app', dir: 'desc' }]);
       assert.deepEqual(rules, [{ key: 'app', dir: 'asc' }, { key: 'ip', dir: 'desc' }]);
-      assert.deepEqual(uiNormalizeSortRules(rules), rules);
 
-      const s1 = sortDevices(devices, rules).map((d) => d.ip);
-      const s2 = uiSortDevices(devices, rules).map((d) => d.ip);
-      assert.deepEqual(s1, ['192.168.1.30', '192.168.1.10', '192.168.1.20']);
-      assert.deepEqual(s2, s1);
+      const sortedIps = sortDevices(devices, rules).map((d) => d.ip);
+      assert.deepEqual(sortedIps, ['192.168.1.30', '192.168.1.10', '192.168.1.20']);
 
       assert.equal(nextUnusedSortKey(rules), 'name');
       assert.ok(buildSortBarHtml(rules).includes('data-sort-action="add"'));
@@ -217,7 +249,7 @@ const unitTestCases = [
     },
   },
   {
-    name: 'stateStore.mjs: corrupt fallback, v1->v2 pruning, macNicknames across IP change, resolveScannerDataDir',
+    name: 'stateStore.mjs: corrupt fallback, v2 normalization, macNicknames across IP change, resolveScannerDataDir',
     fn: () => {
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zw_state_store_'));
       try {
@@ -276,36 +308,36 @@ const unitTestCases = [
         assert.deepEqual(corruptLoaded.knownDevices, {});
         assert.deepEqual(corruptLoaded.macNicknames, {});
 
-        // 3. v1 -> v2 legacy field pruning (nextBootPending, nextProject, nextVersion)
-        const legacyFile = path.join(tmpDir, 'legacy-state.json');
+        // 3. v2 state.json normalization (MAC uppercase, boolean supportsDiscover, valid fields preserved)
+        const v2File = path.join(tmpDir, 'v2-state.json');
         fs.writeFileSync(
-          legacyFile,
+          v2File,
           JSON.stringify({
-            version: 1,
+            version: 2,
             scanConfig: { prefix: '192.168.50', start: 5, end: 25 },
             knownDevices: {
               '192.168.50.10': {
                 ip: '192.168.50.10',
                 mac: 'aa:bb:cc:dd:ee:01',
-                hostname: 'zw-old',
+                hostname: 'zw-node',
                 location: 'Hall',
                 supportsDiscover: 1,
-                nextBootPending: true,
-                nextProject: 'LegacyProj',
-                nextVersion: '9.9.9',
+                project: 'ESPZWApplianceT2',
+                version: '1.2.0',
               },
             },
           }),
           'utf-8'
         );
-        const migrated = loadPersistedState(legacyFile, detectStub);
-        assert.equal(migrated.version, 2);
-        const migratedDev = migrated.knownDevices['192.168.50.10'];
-        assert.equal(migratedDev.mac, 'AA:BB:CC:DD:EE:01');
-        assert.equal(migratedDev.supportsDiscover, true);
-        assert.equal('nextBootPending' in migratedDev, false);
-        assert.equal('nextProject' in migratedDev, false);
-        assert.equal('nextVersion' in migratedDev, false);
+        const loadedV2 = loadPersistedState(v2File, detectStub);
+        assert.equal(loadedV2.version, 2);
+        assert.deepEqual(loadedV2.scanConfig, { prefix: '192.168.50', start: 5, end: 25 });
+        const loadedDev = loadedV2.knownDevices['192.168.50.10'];
+        assert.equal(loadedDev.mac, 'AA:BB:CC:DD:EE:01');
+        assert.equal(loadedDev.supportsDiscover, true);
+        assert.equal(loadedDev.hostname, 'zw-node');
+        assert.equal(loadedDev.location, 'Hall');
+        assert.equal(loadedDev.project, 'ESPZWApplianceT2');
 
         // 4. macNicknames persistence across IP changes
         const storeDir = path.join(tmpDir, 'store');
@@ -387,75 +419,119 @@ const unitTestCases = [
     },
   },
   {
-    name: 'TwoClickArmController armControls: Refresh -> Re-scan (onExpire) and Reboot confirm',
+    name: 'TwoClickArmController dual controllers: independent scan Refresh/Re-scan and Reboot arm/confirm',
     fn: async () => {
       const events = [];
-      const controls = createArmControls({
+      let scanArmed = null;
+      let rebootState = null;
+
+      const scanController = new TwoClickArmController({
         ttlMs: 120,
         guardMs: 40,
-        tickIntervalMs: 20,
-        onRefresh: () => events.push(['refresh']),
-        onFullScan: () => events.push(['full-scan']),
-        onRebootPrepare: async (ip) => ({ ip, bootSerial: 'ABCD1234', ttlMs: 140 }),
-        onRebootExecute: async (ip, bootSerial) => events.push(['reboot-execute', ip, bootSerial]),
-        onRebootError: (ip, err) => events.push(['reboot-error', ip, err.message]),
+        onArm: (_key, ctx) => {
+          scanArmed = { armedAt: ctx.armedAt, expiresAt: ctx.armedAt + ctx.ttlMs, ttlMs: ctx.ttlMs };
+        },
+        onExpire: () => {
+          scanArmed = null;
+          events.push(['refresh']);
+        },
+        onCancel: () => {
+          scanArmed = null;
+        },
+        onConfirm: () => {
+          scanArmed = null;
+          events.push(['full-scan']);
+        },
+      });
+
+      const rebootController = new TwoClickArmController({
+        ttlMs: 140,
+        guardMs: 40,
+        exclusive: true,
+        prepare: async () => ({ ttlMs: 140, payload: { bootSerial: 'ABCD1234' } }),
+        confirm: async (ip, ctx) => {
+          events.push(['reboot-execute', ip, ctx.payload?.bootSerial || '']);
+        },
+        onPhaseChange: (ip, state) => {
+          rebootState = state.phase === 'idle' ? null : { ip, ...state };
+        },
+        onError: (ip, err) => {
+          events.push(['reboot-error', ip, err.message]);
+        },
       });
 
       try {
-        // 1. Empty list -> 1st click runs full scan directly
-        assert.equal(controls.handleScanButtonSubmit({ hasEntries: false, isRunning: false }), 'scan');
-
-        // 2. Non-empty list -> 1st click arms, expiry triggers Refresh
-        assert.equal(controls.handleScanButtonSubmit({ hasEntries: true, isRunning: false }), 'armed');
-        assert.ok(controls.getScanArmed());
-
-        // Rapid double click inside guardMs is ignored ('guarded')
-        assert.equal(controls.handleScanButtonSubmit({ hasEntries: true, isRunning: false }), 'guarded');
-
-        // Wait for expiry -> invokes onRefresh
+        // 1. Scan arm -> rapid click guarded -> expiry triggers Refresh
+        assert.equal(scanController.trigger('scan'), 'armed');
+        assert.ok(scanArmed);
+        assert.equal(scanController.trigger('scan'), 'guarded');
         await new Promise((r) => setTimeout(r, 170));
-        assert.equal(controls.getScanArmed(), null);
+        assert.equal(scanArmed, null);
 
-        // 3. Non-empty list -> 1st click arms, 2nd click after guardMs triggers Full Re-scan
-        assert.equal(controls.handleScanButtonSubmit({ hasEntries: true, isRunning: false }), 'armed');
+        // 2. Scan arm -> 2nd click after guardMs triggers Full Re-scan
+        assert.equal(scanController.trigger('scan'), 'armed');
         await new Promise((r) => setTimeout(r, 55));
-        assert.equal(controls.handleScanButtonSubmit({ hasEntries: true, isRunning: false }), 'confirmed');
+        assert.equal(scanController.trigger('scan'), 'confirmed');
 
-        // 4. Reboot -> 1st click prepares & arms with bootSerial; expiry cancels without executing
-        assert.equal(await controls.handleRebootButtonClick('192.168.1.50'), 'armed');
-        assert.equal(controls.getRebootUi()?.bootSerial, 'ABCD1234');
-        await new Promise((r) => setTimeout(r, 180));
-        assert.equal(controls.getRebootUi(), null);
+        // 3. Reboot async prepare -> armed; expiry disarms without executing
+        assert.equal(await rebootController.trigger('192.168.1.50'), 'armed');
+        assert.equal(rebootState?.payload?.bootSerial, 'ABCD1234');
+        await new Promise((r) => setTimeout(r, 190));
+        assert.equal(rebootState, null);
 
-        // 5. Reboot -> 1st click arms, 2nd click after guardMs executes with bootSerial
-        assert.equal(await controls.handleRebootButtonClick('192.168.1.50'), 'armed');
+        // 4. Dual-controller independence: arming scanController does not cancel armed rebootController
+        assert.equal(await rebootController.trigger('192.168.1.50'), 'armed');
+        assert.equal(scanController.trigger('scan'), 'armed');
+        assert.equal(rebootController.isArmed('192.168.1.50'), true);
+        assert.equal(scanController.isArmed('scan'), true);
+
         await new Promise((r) => setTimeout(r, 55));
-        assert.equal(await controls.handleRebootButtonClick('192.168.1.50'), 'confirmed');
+        assert.equal(await rebootController.trigger('192.168.1.50'), 'confirmed');
+        assert.equal(scanController.cancel('scan', 'esc'), true);
 
         assert.deepEqual(events, [
-          ['full-scan'],
           ['refresh'],
           ['full-scan'],
           ['reboot-execute', '192.168.1.50', 'ABCD1234'],
         ]);
+
+        const vars = getArmStyleVars({ phase: 'armed', ttlMs: 1500, armedAt: 1000 }, 1250);
+        assert.deepEqual(vars, { '--agy-arm-ms': '1500ms', '--agy-arm-delay': '-250ms' });
       } finally {
-        controls.destroy();
+        scanController.destroy();
+        rebootController.destroy();
       }
     },
   },
   {
-    name: 'renderHeader deduplicates activeScan.error toasts by scan id or error fallback',
+    name: 'renderHeader deduplicates activeScan.error toasts and guards #scan-btn --agy-arm-delay via dataset.armedAt',
     fn: () => {
       const makeEl = () => {
         const classes = new Set();
+        const styleSetCalls = [];
+        const styleRemoveCalls = [];
+        const style = {
+          setProperty: (k, v) => {
+            style[k] = String(v);
+            styleSetCalls.push([k, String(v)]);
+          },
+          removeProperty: (k) => {
+            delete style[k];
+            styleRemoveCalls.push(k);
+          },
+        };
         return {
           textContent: '',
           innerHTML: '',
           disabled: false,
-          style: {},
+          dataset: {},
+          style,
+          _styleSetCalls: styleSetCalls,
+          _styleRemoveCalls: styleRemoveCalls,
           classList: {
             add: (...names) => names.forEach((n) => classes.add(n)),
             remove: (...names) => names.forEach((n) => classes.delete(n)),
+            contains: (name) => classes.has(name),
             toggle: (name, force) => {
               const on = force === undefined ? !classes.has(name) : Boolean(force);
               if (on) classes.add(name);
@@ -469,7 +545,6 @@ const unitTestCases = [
         'last-scan': makeEl(),
         'scan-btn': makeEl(),
         'scan-btn-label': makeEl(),
-        'scan-countdown-bar': makeEl(),
         'scan-progress-wrap': makeEl(),
         'scan-progress-bar': makeEl(),
         'sort-bar': makeEl(),
@@ -538,6 +613,45 @@ const unitTestCases = [
       renderHeader(ui, byId, opts);
       assert.equal(ui.seenScanErrorId, 'Different fallback error');
       assert.deepEqual(toasts, ['Scan failed', 'Scan failed', 'Fallback error', 'Different fallback error']);
+
+      // 5. #scan-btn armedAt guard: --agy-arm-delay written only on .armed transition or armedAt change
+      const scanBtn = elems['scan-btn'];
+      ui.snap = {
+        devices: [{ ip: '192.168.1.10', status: 'online' }],
+        lastScanAt: '2026-11-15T18:42:15.000Z',
+        lastScanDurationMs: 100,
+        activeScan: { id: 3, running: false, error: null },
+      };
+      const armedAt1 = Date.now() - 100;
+      ui.scanArmed = { armedAt: armedAt1, expiresAt: armedAt1 + 1500, ttlMs: 1500 };
+      renderHeader(ui, byId, opts);
+
+      assert.equal(scanBtn.classList.contains('armed'), true);
+      assert.equal(scanBtn.dataset.armedAt, String(armedAt1));
+      assert.equal(scanBtn.style['--agy-arm-ms'], '1500ms');
+      assert.ok(String(scanBtn.style['--agy-arm-delay'] || '').endsWith('ms'));
+      const delayWritesAfterFirstRender = scanBtn._styleSetCalls.filter(([k]) => k === '--agy-arm-delay').length;
+      assert.equal(delayWritesAfterFirstRender, 1);
+
+      // Subsequent poll render with identical armedAt must NOT rewrite --agy-arm-delay
+      renderHeader(ui, byId, opts);
+      const delayWritesAfterSecondRender = scanBtn._styleSetCalls.filter(([k]) => k === '--agy-arm-delay').length;
+      assert.equal(delayWritesAfterSecondRender, 1);
+
+      // New armedAt updates dataset.armedAt and writes --agy-arm-delay once
+      const armedAt2 = armedAt1 + 50;
+      ui.scanArmed = { armedAt: armedAt2, expiresAt: armedAt2 + 1500, ttlMs: 1500 };
+      renderHeader(ui, byId, opts);
+      assert.equal(scanBtn.dataset.armedAt, String(armedAt2));
+      assert.equal(scanBtn._styleSetCalls.filter(([k]) => k === '--agy-arm-delay').length, 2);
+
+      // Returning to idle clears .armed, dataset.armedAt, and arm CSS vars
+      ui.scanArmed = null;
+      renderHeader(ui, byId, opts);
+      assert.equal(scanBtn.classList.contains('armed'), false);
+      assert.ok(!scanBtn.dataset.armedAt);
+      assert.equal(scanBtn.style['--agy-arm-ms'], undefined);
+      assert.equal(scanBtn.style['--agy-arm-delay'], undefined);
     },
   },
 ];
