@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added shared sidecar test harness (`tests/lib/zwSidecarTestHarness.mjs`) for isolated sidecar lifecycle, environment guards, and mock MCU dependencies across API, browser UI, and screenshot tests.
 
 ### Changed
+- Updated the `shared/` submodule and split contributor workflows (submodule setup, `-LinkSource` registration, testing policy with relative link to `shared/TESTING_STANDARDS.md`, and screenshot hygiene) into repo-only `DEVELOPMENT.md` excluded from release zips and installed bundles, keeping `README.md` focused on end-user installation and usage.
 - Updated the `shared/` submodule to consume the parameterized `Update-RepoSlocDoc.ps1` configuration, generic Python discovery, neutralized shared test helpers, and release zip exclusion of `SLoC.md` and `sloc.config.json`, and extended `tests/Test-Registration.ps1` to verify both files are excluded from release zips and copy-mode installations.
 - Updated the `shared/` submodule to pick up keep-on-failure test scratch retention, `-AlwaysClean` and `AGY_TEST_ALWAYS_CLEAN` immediate cleanup controls, pin lock snapshot validation, `Update-RepoSlocDoc.ps1`, the Windows file-symlink deletion fix, and ESLint 10 auto-installation on CI.
 - Refactored `styles.css` to consume shared `themeTokens.css` design tokens and fixed the dark-theme error color fallback.

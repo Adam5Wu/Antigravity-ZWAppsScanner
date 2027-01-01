@@ -16,8 +16,6 @@ See [Architecture](docs/ARCHITECTURE.md) and [Security](docs/SECURITY.md) for de
 
 ## Quick Start / Install
 
-### Option A: Release Zip Archive (Recommended)
-
 1. Download the release archive (`esp-zw-app-scanner-vX.Y.Z.zip`) and `SHA256SUMS.txt` from GitHub Releases and verify the SHA-256 checksum.
 2. Extract the archive into a temporary folder and install into your Antigravity plugins directory on Windows:
 
@@ -25,19 +23,9 @@ See [Architecture](docs/ARCHITECTURE.md) and [Security](docs/SECURITY.md) for de
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Register-Plugin.ps1
 ```
 
-The release archive includes flattened runtime helpers from `shared/`, so no git installation or submodule initialization is required.
+The release archive includes flattened runtime helpers from `shared/`, so no git installation or submodule initialization is required. Pass `-PluginRoot <path>` to target a custom plugin directory.
 
-### Option B: Git Submodule Checkout
-
-Clone recursively (including the `shared/` submodule) and install with `Register-Plugin.ps1`:
-
-```powershell
-git clone --recurse-submodules https://github.com/Adam5Wu/Antigravity-ZWAppsScanner.git
-cd Antigravity-ZWAppsScanner
-powershell -NoProfile -ExecutionPolicy Bypass -File .\Register-Plugin.ps1
-```
-
-Pass `-LinkSource` during active development to point `sidecar.json` directly at your checkout's sidecar entrypoint, or `-PluginRoot <path>` to target a custom plugin directory. On macOS or Linux, clone recursively directly into `$HOME/.gemini/config/plugins/esp-zw-app-scanner`.
+For source checkouts, `-LinkSource` development registration, and automated verification, see `DEVELOPMENT.md` in the [source repository](https://github.com/Adam5Wu/Antigravity-ZWAppsScanner/blob/main/DEVELOPMENT.md).
 
 ## Usage
 
@@ -68,21 +56,10 @@ node sidecars/scanner/scanner.mjs 192.168.1.32-127
 | :--- | :--- | :--- |
 | `ANTIGRAVITY_APP_DATA_DIR` | Base Antigravity application data root used when resolving sidecar state paths. | `~/.gemini/antigravity` |
 | `ANTIGRAVITY_EXECUTABLE_DATA_DIR` | Host-injected sidecar data directory override for this sidecar process. | `<ANTIGRAVITY_APP_DATA_DIR>/sidecar_data/esp-zw-app-scanner/scanner/data` |
-| `ZWAPPS_SCANNER_DATA_DIR` | Explicit override directory for `state.json` (used by standalone CLI or tests). | Falls back to `ANTIGRAVITY_EXECUTABLE_DATA_DIR` or default sidecar data path |
-
-## Testing
-
-Run the programmatic verification suite (Windows PowerShell 5.1) in parallel mode by default, including headless Chromium UI checks (`BrowserUi` and `ScreenshotCheck`):
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\Run-ProgrammaticChecks.ps1
-```
-
-Worker concurrency defaults to CPU/SMT-aware detection (`-MaxWorkers 0`) and supports `-Only`, `-Order`, `-OrderSeed`, `-NoRamTemp`, `-JsonReport`, `-QuietPass`, `-CiOnly` (for `windows-latest` CI), and `-Sequential` (for failure triage). For suite budgets and verification policy, see [TESTING_STANDARDS.md](https://github.com/Adam5Wu/Antigravity-PluginCommon/blob/main/TESTING_STANDARDS.md).
+| `ZWAPPS_SCANNER_DATA_DIR` | Explicit override directory for `state.json` (used by standalone CLI). | Falls back to `ANTIGRAVITY_EXECUTABLE_DATA_DIR` or default sidecar data path |
 
 ## Troubleshooting
 
-- **Missing `shared/` helpers during registration**: Run `git submodule update --init --recursive` in a git checkout, or install from a packaged release zip archive.
 - **Devices missing during scan**: Verify the host and appliances share an IPv4 `/24` subnet and port `80` is reachable; sleepy ESP8266 devices in modem-sleep mode are retried automatically.
 - **Unauthenticated API errors**: All `/api/*` endpoints require `POST` with the host `x-sidecar-token` header; browser requests from the side panel attach this automatically via `window.sidecar.fetch`.
 

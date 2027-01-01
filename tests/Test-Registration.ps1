@@ -66,6 +66,7 @@ $commonForbiddenRelPaths = @(
     'scripts',
     'SLoC.md',
     'sloc.config.json',
+    'DEVELOPMENT.md',
     'TODO.md',
     'shared\.git',
     'shared\test',
