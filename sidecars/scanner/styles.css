@@ -735,6 +735,9 @@ html, body {
 .reboot-btn:hover:not(:disabled):not(.armed) {
   background: var(--agy-hover);
   color: var(--agy-fg);
+}
+
+.config-btn:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--agy-fg) 24%, transparent);
 }
 
