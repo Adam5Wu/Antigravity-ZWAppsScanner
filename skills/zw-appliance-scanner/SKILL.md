@@ -19,9 +19,8 @@ Emit this markdown link to give the user a one-click pill to open or toggle the 
 
 Persisted scan configuration, nicknames, MAC-indexed nicknames, and discovered devices are stored in `state.json` under the resolved sidecar data directory:
 
-1. If `ZWAPPS_SCANNER_DATA_DIR` is set, read `state.json` from that directory.
-2. Otherwise, if `ANTIGRAVITY_EXECUTABLE_DATA_DIR` is set (host-injected sidecar data override honored by ZW), read `state.json` from that directory.
-3. Otherwise, resolve the base Antigravity app data root from `ANTIGRAVITY_APP_DATA_DIR` (defaulting to `~/.gemini/antigravity`) and read `<ANTIGRAVITY_APP_DATA_DIR>/sidecar_data/esp-zw-app-scanner/scanner/data/state.json`.
+1. If `ANTIGRAVITY_EXECUTABLE_DATA_DIR` is set and does not point to another plugin's `sidecar_data` folder, read `state.json` from that directory.
+2. Otherwise, resolve the base Antigravity app data root from `ANTIGRAVITY_APP_DATA_DIR` (defaulting to `~/.gemini/antigravity`) and read `<ANTIGRAVITY_APP_DATA_DIR>/sidecar_data/esp-zw-app-scanner/scanner/data/state.json`.
 
 Read `state.json` first whenever the user refers to an appliance by location, hostname, MAC address, nickname, or firmware project name.
 

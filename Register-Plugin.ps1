@@ -40,6 +40,8 @@ $baseRequired = @(
     'plugin.json',
     'LICENSE',
     'assets\logo.svg',
+    'assets\panel-dark.png',
+    'assets\panel-light.png',
     'skills\zw-appliance-scanner\SKILL.md',
     'sidecars\scanner\sidecar.json'
 )
@@ -69,8 +71,6 @@ $copyRequired = $baseRequired + @(
 )
 
 $forbidden = @(
-    'assets\panel-dark.png',
-    'assets\panel-light.png',
     'shared\.git',
     'shared\test',
     'shared\tests'

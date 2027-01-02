@@ -7,36 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking Changes
+- Narrowed the supported platform and installation model to Windows 10/11 standalone release archives registered via `Register-Plugin.ps1`, retiring direct-clone macOS and Linux installations.
+- Renamed registration and test-runner flags by replacing the deprecated plugin-directory and serial switches with `-PluginRoot` and `-Sequential`.
+- Converted the `/api/state` endpoint from `GET` to authenticated `POST` (replacing `etag` with `revision` for bounded long-poll updates), and dropped legacy v1 persisted state normalization along with unused firmware metadata fields.
+
 ### Added
-- Added root `sloc.config.json` defining the repository feature map and test patterns for shared SLoC documentation generation.
-- Mounted `Antigravity-PluginCommon` as the `shared/` git submodule for shared sidecar bootstrap, data-directory resolution, atomic file writes, browser UI helpers (twoClickArm, sidecarClient, themeSync), plugin mirroring, release packaging, and test runner utilities.
-- Added `docs/ARCHITECTURE.md`, `docs/SECURITY.md`, and this `CHANGELOG.md`.
-- Added `eslint.config.mjs`, GitHub Actions CI/release workflows, and programmatic test suites under `tests/` (including headless Chromium `BrowserUi` verification).
-- Split the sidecar backend into `stateStore.mjs`, `uiApi.mjs`, and `main.mjs`, exporting `startSidecar(options)` with clean shutdown handling and cooperative scan cancellation.
-- Extracted zero-dependency device sorting comparators, sort rule normalization, and UTF-8 byte-length location validation into `sidecars/scanner/ui/deviceRules.js`, shared across both the Node scanner and the browser UI bundle with preserved named re-exports.
-- Rendered the `#panel-version` badge dynamically in the panel header alongside `Cache-Control: no-store` response headers on static UI assets.
-- Added a reproducible dark/light panel screenshot capture pipeline and zero-mutation verification check integrated into the programmatic test suite.
-- Added shared sidecar test harness (`tests/lib/zwSidecarTestHarness.mjs`) for isolated sidecar lifecycle, environment guards, and mock MCU dependencies across API, browser UI, and screenshot tests.
+- Added `Antigravity-PluginCommon` as the `shared/` submodule for common sidecar lifecycle, data-directory resolution, atomic file writes, UI helpers, plugin mirroring, release packaging, and test orchestration.
+- Added `docs/ARCHITECTURE.md`, `docs/SECURITY.md`, `DEVELOPMENT.md`, `SLoC.md`, `sloc.config.json`, `eslint.config.mjs`, and GitHub Actions CI and release workflows.
+- Split the sidecar backend into `stateStore.mjs`, `uiApi.mjs`, and `main.mjs` exporting `startSidecar`, and modularized the browser UI into `sidecars/scanner/ui/` with shared range parsing, sorting, and UTF-8 location validation.
+- Added dynamic `#panel-version` header rendering, cache-busted classic UI bundling with `Cache-Control: no-store` headers, and a deterministic Chromium screenshot pipeline bundled into release archives and installed plugins.
+- Added programmatic test suites across unit, API, registration, encoding/docs, headless Chromium UI, and zero-mutation `ScreenshotCheck` verification backed by `tests/lib/zwSidecarTestHarness.mjs`.
 
 ### Changed
-- Updated the `shared/` submodule and split contributor workflows (submodule setup, `-LinkSource` registration, testing policy with relative link to `shared/TESTING_STANDARDS.md`, and screenshot hygiene) into repo-only `DEVELOPMENT.md` excluded from release zips and installed bundles, keeping `README.md` focused on end-user installation and usage.
-- Updated the `shared/` submodule to consume the parameterized `Update-RepoSlocDoc.ps1` configuration, generic Python discovery, neutralized shared test helpers, and release zip exclusion of `SLoC.md` and `sloc.config.json`, and extended `tests/Test-Registration.ps1` to verify both files are excluded from release zips and copy-mode installations.
-- Updated the `shared/` submodule to pick up keep-on-failure test scratch retention, `-AlwaysClean` and `AGY_TEST_ALWAYS_CLEAN` immediate cleanup controls, pin lock snapshot validation, `Update-RepoSlocDoc.ps1`, the Windows file-symlink deletion fix, and ESLint 10 auto-installation on CI.
-- Refactored `styles.css` to consume shared `themeTokens.css` design tokens and fixed the dark-theme error color fallback.
-- Converted `/api/state` from GET to POST, renamed `etag` to `revision`, and replaced fixed-interval client polling with bounded long-poll state updates.
-- Split `sidecars/scanner/app.js` into modular browser UI files under `sidecars/scanner/ui/` consuming shared sidecarClient, themeSync, and twoClickArm utilities, and adopted `createClassicUiBundleServer` via shared `registerClassicUiRoutes` for `plugin://` compatibility and automatic cache-busted asset versioning.
-- Standardized two-click arming CSS class to `.armed` across `styles.css`, `ui/render.js`, and browser tests, and renamed panel screenshots to `assets/panel-dark.png` and `assets/panel-light.png`.
-- Updated `Register-Plugin.ps1` to resolve relative paths via PowerShell provider location, rewrite sidecar manifests via `Write-RegisteredSidecarManifest`, bundle the split sidecar modules and shared runtime helpers (including `fsAtomic.mjs`), enforce forbidden submodule test/git paths, and set `private: true` on `sidecars/scanner/package.json`.
-- Added `SLoC.md` generated by the shared SLoC documentation tool, and forwarded `-AlwaysClean` in `tests/Run-ProgrammaticChecks.ps1` to the shared test matrix runner.
-- Adopted shared `shared/ui/components.css`, `shared/ui/toast.js`, and superset `TwoClickArmController` styling/progress hairline; removed plugin-local `ui/api.js`, `ui/armControls.js`, and 1:1 CSS token aliases, and replaced `tests/Test-EncodingAndSyntax.ps1` with direct shared `Invoke-RepoEncodingAndDocsCheck.ps1` invocation and `ReleaseSmokeCheck.ps1`.
-- Consolidated range parsing into `ui/deviceRules.js` (with paste-safe handling), folded UI helpers into `ui/render.js`, dropped legacy v1 state stripping and dead firmware metadata fields, and removed deprecated `-PluginDir` / `-Serial` CLI aliases.
-- Migrated `tests/Run-ProgrammaticChecks.ps1` and sub-suites to `TestRunnerCore.ps1` (persistent PowerShell worker pool, CPU/SMT-aware workers, hoisted probes, 60s/45s/180s/>85% performance budget), `Invoke-RepoEncodingAndDocsCheck.ps1`, `Invoke-PluginLint.ps1`, and shared `mockSidecarLoader.mjs`.
+- Delegated `Register-Plugin.ps1` copy-mode and `-LinkSource` mirroring, manifest rewriting, stale-file pruning, and package configuration to `Invoke-AgyPluginRegistration`, bundling runtime `shared/` modules and panel PNG screenshots while excluding development docs and test scripts.
+- Adopted shared classic UI routing, `themeTokens.css`, `components.css`, toast notifications, and `TwoClickArmController` progress styling with unified `.armed` selectors.
+- Guarded `ANTIGRAVITY_EXECUTABLE_DATA_DIR` resolution in `dataDir.mjs` so paths targeting another plugin's `sidecar_data` directory are ignored and fall back to the scanner's own data directory.
+- Adopted the shared `TestRunnerCore.ps1` matrix runner with persistent PowerShell workers, CPU/SMT-aware concurrency, RAMDisk scratch retention (`-AlwaysClean`), and a 60s per-suite / 180s total / >85% utilization performance budget, alongside shared lint, SLoC, docs, and release-smoke checks.
+- Deduplicated scan error toasts using a scalar error identifier reset when the active scan clears its error.
 
 ### Fixed
-- Fixed case-sensitive CLI entrypoint detection on POSIX hosts by adopting `isEntrypoint` from `shared/js/sidecarBootstrap.mjs` in `sidecars/scanner/scanner.mjs`.
-- Removed module-level persisted state loading and unconditional server startup on module import in `sidecars/scanner/main.mjs`.
-- Fixed `Register-Plugin.ps1` relative `-PluginRoot` path resolution when PowerShell's working directory differs from the Win32 process directory.
-- Deduplicated repeated scan error toasts in `ui/render.js` and `app.js` using a scalar error identifier reset when the active scan clears its error.
+- Fixed case-sensitive CLI entrypoint detection via `isEntrypoint`, removed module-level state loading and server startup side effects on import, and fixed relative `-PluginRoot` path resolution against PowerShell's provider working directory.
 
 ## [1.1.0] - 2026-11-16
 

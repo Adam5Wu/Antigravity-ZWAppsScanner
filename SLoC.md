@@ -14,8 +14,8 @@ Measured directly from repository source, test, and documentation files via Upda
 | Category | Files | SLoC (with comments) | SLoC (without comments) | Lines | Words |
 | :--- | ---: | ---: | ---: | ---: | ---: |
 | Implementation | 14 | 3953 | 3793 | — | — |
-| Tests | 7 | 2284 | 2219 | — | — |
-| Documentation | 7 | — | — | 306 | 3457 |
+| Tests | 7 | 2286 | 2221 | — | — |
+| Documentation | 7 | — | — | 304 | 3296 |
 
 ## Per-Feature Breakdown
 
@@ -23,4 +23,4 @@ Measured directly from repository source, test, and documentation files via Upda
 | :--- | ---: | ---: | ---: | ---: |
 | Node.js Subnet Scanner, State Store & Sidecar API | 4 | 1664 | 3 | 1256 |
 | Sidecar Web UI & Screenshots | 6 | 2163 | 2 | 697 |
-| Registration, Lint, CI & Test Orchestration | 4 | 126 | 2 | 331 |
+| Registration, Lint, CI & Test Orchestration | 4 | 126 | 2 | 333 |

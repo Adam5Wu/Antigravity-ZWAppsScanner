@@ -1,8 +1,6 @@
-# Antigravity-ZWAppsScanner
+# Antigravity ZW Appliance Scanner (`esp-zw-app-scanner`)
 
-## Overview
-
-Antigravity-ZWAppsScanner provides an Auxiliary Side Pane (**ZW Appliances**), a zero-dependency ESP8266 subnet discovery engine, and an Antigravity agent skill for inspecting and managing [ESPZWApplianceT2](https://github.com/Adam5Wu/ESPZWApplianceT2) microcontroller appliances on a local IPv4 network.
+Discover, inspect, and manage ESPZWApplianceT2 ESP8266 devices on your local IPv4 network from a Google Antigravity Auxiliary Side Pane and agent skill.
 
 <p align="center">
   <picture>
@@ -12,18 +10,24 @@ Antigravity-ZWAppsScanner provides an Auxiliary Side Pane (**ZW Appliances**), a
   </picture>
 </p>
 
-See [Architecture](docs/ARCHITECTURE.md) and [Security](docs/SECURITY.md) for design and threat-boundary details.
+## Overview
+
+Antigravity ZW Appliance Scanner combines an **ZW Appliances** Auxiliary Side Pane, a zero-dependency Node.js subnet discovery engine, and an Antigravity agent skill for locating and managing [ESPZWApplianceT2](https://github.com/Adam5Wu/ESPZWApplianceT2) appliances on a local IPv4 network. See [Architecture](docs/ARCHITECTURE.md) and [Security](docs/SECURITY.md) for design and trust-boundary details.
 
 ## Quick Start / Install
 
-1. Download the release archive (`esp-zw-app-scanner-vX.Y.Z.zip`) and `SHA256SUMS.txt` from GitHub Releases and verify the SHA-256 checksum.
-2. Extract the archive into a temporary folder and install into your Antigravity plugins directory on Windows:
+**Prerequisites**: Windows 10 or Windows 11 with Windows PowerShell 5.1 and Google Antigravity.
+
+1. Download the release archive (`esp-zw-app-scanner-vX.Y.Z.zip`) and `SHA256SUMS.txt` from GitHub Releases and verify the checksum with `Get-FileHash .\esp-zw-app-scanner-vX.Y.Z.zip -Algorithm SHA256`.
+2. Extract the archive into a temporary folder and install into your Antigravity plugins directory:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\Register-Plugin.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Register-Plugin.ps1
 ```
 
-The release archive includes flattened runtime helpers from `shared/`, so no git installation or submodule initialization is required. Pass `-PluginRoot <path>` to target a custom plugin directory.
+The release archive includes flattened runtime helpers from `shared/`, so no git installation or submodule initialization is required. Pass `-PluginRoot <path>` to install into a custom directory.
+
+**Upgrading from an earlier `git clone` install**: Because `Register-Plugin.ps1` preserves `.git` folders, delete any legacy direct clone at `$HOME\.gemini\config\plugins\esp-zw-app-scanner` before running `Register-Plugin.ps1` from the unpacked release zip.
 
 For source checkouts, `-LinkSource` development registration, and automated verification, see `DEVELOPMENT.md` in the [source repository](https://github.com/Adam5Wu/Antigravity-ZWAppsScanner/blob/main/DEVELOPMENT.md).
 
@@ -43,11 +47,11 @@ Open **ZW Appliances** (`sidecar://esp-zw-app-scanner/scanner/`) from the Antigr
 
 ### Standalone CLI
 
-Run the zero-dependency scanner directly with Node.js (or Antigravity's `agy-node.cmd` on Windows):
+Run the zero-dependency scanner directly with Node.js:
 
-```bash
-node sidecars/scanner/scanner.mjs
-node sidecars/scanner/scanner.mjs 192.168.1.32-127
+```powershell
+node "$HOME\.gemini\config\plugins\esp-zw-app-scanner\sidecars\scanner\scanner.mjs"
+node "$HOME\.gemini\config\plugins\esp-zw-app-scanner\sidecars\scanner\scanner.mjs" 192.168.1.32-127
 ```
 
 ## Configuration / Env Vars
@@ -55,17 +59,16 @@ node sidecars/scanner/scanner.mjs 192.168.1.32-127
 | Variable | Purpose | Default |
 | :--- | :--- | :--- |
 | `ANTIGRAVITY_APP_DATA_DIR` | Base Antigravity application data root used when resolving sidecar state paths. | `~/.gemini/antigravity` |
-| `ANTIGRAVITY_EXECUTABLE_DATA_DIR` | Host-injected sidecar data directory override for this sidecar process. | `<ANTIGRAVITY_APP_DATA_DIR>/sidecar_data/esp-zw-app-scanner/scanner/data` |
-| `ZWAPPS_SCANNER_DATA_DIR` | Explicit override directory for `state.json` (used by standalone CLI). | Falls back to `ANTIGRAVITY_EXECUTABLE_DATA_DIR` or default sidecar data path |
+| `ANTIGRAVITY_EXECUTABLE_DATA_DIR` | Host-injected sidecar data directory override; ignored if it points to another plugin's `sidecar_data` folder, falling back to `<ANTIGRAVITY_APP_DATA_DIR>/sidecar_data/esp-zw-app-scanner/scanner/data`. | Unset |
 
 ## Troubleshooting
 
-- **Devices missing during scan**: Verify the host and appliances share an IPv4 `/24` subnet and port `80` is reachable; sleepy ESP8266 devices in modem-sleep mode are retried automatically.
-- **Unauthenticated API errors**: All `/api/*` endpoints require `POST` with the host `x-sidecar-token` header; browser requests from the side panel attach this automatically via `window.sidecar.fetch`.
+- **Devices missing during scan**: Verify the host and appliances share an IPv4 `/24` subnet, and check Windows Firewall or AP client isolation on HTTP port `80`; sleepy ESP8266 devices in modem-sleep mode are retried automatically.
+- **Panel fails to load or shows stale state**: Reload the Antigravity window or re-run `Register-Plugin.ps1` from the unpacked release zip to refresh the registered sidecar files.
 
 ## Uninstall
 
-Remove the installed plugin directory under `$HOME/.gemini/config/plugins/esp-zw-app-scanner` (taking care not to follow any source links when installed with `-LinkSource`) and optionally delete persisted sidecar state under `ANTIGRAVITY_APP_DATA_DIR` (`sidecar_data/esp-zw-app-scanner`).
+Remove the installed plugin directory under `$HOME\.gemini\config\plugins\esp-zw-app-scanner` and optionally delete persisted sidecar state under `ANTIGRAVITY_APP_DATA_DIR` (`sidecar_data\esp-zw-app-scanner`).
 
 ## License
 

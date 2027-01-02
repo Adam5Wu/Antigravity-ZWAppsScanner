@@ -18,9 +18,9 @@ Antigravity's host `sidecar_sdk` enforces the per-session `x-sidecar-token` head
 
 - Every `/api/*` endpoint in [uiApi.mjs](../sidecars/scanner/uiApi.mjs) validates request payloads and returns structured `400`, `409`, or `502` JSON error objects (`{ ok: false, error, code }`) via [sidecarBootstrap.mjs](../shared/js/sidecarBootstrap.mjs) instead of exposing unhandled exceptions.
 - **Subnet and range validation**: `/api/config` and `/api/scan` strictly validate IPv4 `/24` prefixes, host octet bounds, and range expressions, rejecting active-scan overlaps with HTTP `409`.
-- **Browser launch safety**: `/api/open` validates the target IPv4 address and restricts the path to a safe relative HTTP path without traversal segments (`..`), invoking platform launchers (`rundll32.exe`, `open`, `xdg-open`) with `execFile` rather than a shell.
+- **Browser launch safety**: `/api/open` validates the target IPv4 address and restricts the path to a safe relative HTTP path without traversal segments (`..`), invoking the Windows URL launcher (`rundll32.exe`) with `execFile` rather than a shell.
 - **Appliance metadata**: Device locations are validated for control characters and UTF-8 byte length before issuing `PUT /!sys/config?section=identity`, and `bootSerial` tokens are verified server-side before issuing a reboot request.
 
 ## Data Directory Isolation
 
-Persisted inventory (`state.json`) is stored inside the sidecar data directory resolved by [dataDir.mjs](../shared/js/dataDir.mjs), honoring `ZWAPPS_SCANNER_DATA_DIR`, `ANTIGRAVITY_EXECUTABLE_DATA_DIR`, and `ANTIGRAVITY_APP_DATA_DIR`. Test suites always pass isolated temporary directories so host plugin state and live user data are never modified.
+Persisted inventory (`state.json`) is stored inside the sidecar data directory: [stateStore.mjs](../sidecars/scanner/stateStore.mjs) honors the test-only `ZWAPPS_SCANNER_DATA_DIR` override when set, and otherwise delegates to `resolveOwnSidecarDataDir` in [dataDir.mjs](../shared/js/dataDir.mjs), which honors `ANTIGRAVITY_EXECUTABLE_DATA_DIR` (ignoring foreign `sidecar_data` plugin folders) and falls back to `ANTIGRAVITY_APP_DATA_DIR`. Test suites always pass isolated temporary directories so host plugin state and live user data are never modified.

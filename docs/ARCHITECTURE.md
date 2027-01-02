@@ -33,9 +33,9 @@ flowchart LR
 
 1. The browser panel establishes a continuous long-poll cycle over `POST /api/state`, passing its last seen `revision` token and bounded wait budget.
 2. When background scans, single-device refreshes, nickname/location edits, or reboot monitors mutate server state, `bumpRevision()` wakes waiting long-poll requests immediately with the updated snapshot.
-3. Persisted inventory (`state.json`) lives under the resolved data directory from [dataDir.mjs](../shared/js/dataDir.mjs), honoring `ZWAPPS_SCANNER_DATA_DIR`, `ANTIGRAVITY_EXECUTABLE_DATA_DIR`, and `ANTIGRAVITY_APP_DATA_DIR`.
+3. Persisted inventory (`state.json`) lives under the resolved data directory: [stateStore.mjs](../sidecars/scanner/stateStore.mjs) honors the test-only `ZWAPPS_SCANNER_DATA_DIR` override when set, and otherwise delegates to `resolveOwnSidecarDataDir` in [dataDir.mjs](../shared/js/dataDir.mjs), which honors `ANTIGRAVITY_EXECUTABLE_DATA_DIR` (ignoring foreign `sidecar_data` plugin folders) and falls back to `ANTIGRAVITY_APP_DATA_DIR`.
 4. Tunable timings, worker concurrency, and validation limits are defined directly in [scanner.mjs](../sidecars/scanner/scanner.mjs), [stateStore.mjs](../sidecars/scanner/stateStore.mjs), [uiApi.mjs](../sidecars/scanner/uiApi.mjs), [main.mjs](../sidecars/scanner/main.mjs), and [app.js](../sidecars/scanner/app.js).
 
 ## Shared Infrastructure and Standalone Packaging
 
-During development, the repository mounts `Antigravity-PluginCommon` as the `shared/` git submodule. Release archives built with `shared/ps/Build-PluginRelease.ps1` flatten only required runtime helpers from `shared/` into the archive, and `Register-Plugin.ps1` copies those helpers into the target plugin folder so installed plugins remain self-contained without git or submodule access.
+During development, the repository mounts `Antigravity-PluginCommon` as the `shared/` git submodule. Release archives built with `shared/ps/Build-PluginRelease.ps1` flatten only required runtime helpers from `shared/` alongside bundled panel screenshots (`assets/*.png`) into the archive, and `Register-Plugin.ps1` copies those helpers into the target plugin folder so installed plugins remain self-contained without git or submodule access.

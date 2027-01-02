@@ -16,7 +16,7 @@ If an existing checkout is missing files under `shared/`, run `git submodule upd
 
 - Pass `-LinkSource` during active worktree development to point `sidecar.json` directly at your checkout's `sidecars/scanner/main.mjs` instead of copying sidecar and shared runtime files.
 - Omit `-LinkSource` to perform a copy-mode installation into `$HOME\.gemini\config\plugins\esp-zw-app-scanner` (or a custom directory via `-PluginRoot <path>`, adding `-Force` to override non-empty directory guards).
-- On macOS or Linux, clone recursively directly into `$HOME/.gemini/config/plugins/esp-zw-app-scanner`.
+- To unlink a `-LinkSource` registration and switch back to copy mode, re-run `Register-Plugin.ps1` without `-LinkSource`, or delete the registered plugin directory when uninstalling.
 
 ## Testing
 
@@ -45,6 +45,11 @@ Available suites in [tests/Run-ProgrammaticChecks.ps1](tests/Run-ProgrammaticChe
 | `ScreenshotCheck` | `Screenshots` | Zero-mutation dry-run verification of dark and light panel screenshots |
 
 Common runner flags: `-Only <names>`, `-MaxWorkers <int>` (default 0 for CPU/SMT sizing), `-Order <shuffle|reverse|canonical>`, `-OrderSeed <int>`, `-NoRamTemp`, `-AlwaysClean`, `-QuietPass`, `-JsonReport <path>`, `-Sequential` (failure triage only), and `-CiOnly` (reserved for GitHub Actions). Run linters locally when needed via `shared/test/Invoke-PluginLint.ps1`.
+
+Test-only environment overrides used by automated suites:
+
+- `ZWAPPS_SCANNER_DATA_DIR`: overrides the `state.json` directory in `stateStore.mjs` for isolated sidecar/CLI tests.
+- `ANTIGRAVITY_TEST_BROWSER`: overrides the Chromium/Edge executable path used by `BrowserUi` and `ScreenshotCheck`.
 
 ## Screenshots & Docs Hygiene
 

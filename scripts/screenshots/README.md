@@ -14,7 +14,7 @@ Supported flags include `--theme` (dark, light, or both), `--out-dir` (output di
 
 ## Verify Without Modifying Files
 
-Run the dry-run verification pass or invoke the integrated test suite directly:
+Run the dry-run verification pass or invoke the `ScreenshotCheck` test suite directly:
 
 ```powershell
 node --import=./shared/test/mockSidecarLoader.mjs scripts/screenshots/capture-screenshots.mjs --check
@@ -22,4 +22,4 @@ node --import=./shared/test/mockSidecarLoader.mjs scripts/screenshots/capture-sc
 
 ## Updating Fixture Data
 
-Edit mock-data.json in this folder to adjust the subnet scan range, cascading sort rules, or seeded appliance entries. The capture script isolates all sidecar state in a temporary directory and mocks network discovery and reboot operations so live LAN devices are never touched.
+Edit `mock-data.json` in this folder to adjust the subnet scan range, cascading sort rules, or seeded appliance entries. The capture script isolates all sidecar state in a temporary directory and mocks network discovery and reboot operations so live LAN devices are never touched.

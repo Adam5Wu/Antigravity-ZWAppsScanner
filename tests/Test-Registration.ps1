@@ -26,6 +26,8 @@ $basePluginFiles = @(
     'plugin.json',
     'LICENSE',
     'assets\logo.svg',
+    'assets\panel-dark.png',
+    'assets\panel-light.png',
     'skills\zw-appliance-scanner\SKILL.md',
     'sidecars\scanner\sidecar.json'
 )
@@ -61,8 +63,6 @@ $sharedRuntimeRelPaths = @(
     'shared\ui\components.css'
 )
 $commonForbiddenRelPaths = @(
-    'assets\panel-dark.png',
-    'assets\panel-light.png',
     'scripts',
     'SLoC.md',
     'sloc.config.json',
@@ -82,7 +82,7 @@ try {
     $pluginJson = ([System.IO.File]::ReadAllText((Join-Path $repoRoot 'plugin.json'), $utf8Strict)) | ConvertFrom-Json
     $expectedTag = "v$($pluginJson.version)"
 
-    Register-TestCase 'Register-Plugin: self-contained install copies shared/, LICENSE, ui/*.js & excludes screenshots' {
+    Register-TestCase 'Register-Plugin: self-contained install copies shared/, LICENSE, ui/*.js, screenshots & excludes dev files' {
         $dest = Join-Path $tempRoot 'reg_self'
         & $registerScript -PluginRoot $dest
 
@@ -122,12 +122,13 @@ try {
         Assert-True ([System.IO.File]::Exists((Join-Path $expectedDest 'sidecars\scanner\stateStore.mjs'))) 'Relative -PluginRoot copied stateStore.mjs'
     }
 
-    Register-TestCase 'Register-Plugin: -PluginRoot re-sync prunes stale files, screenshots & __pycache__ while preserving logs' {
+    Register-TestCase 'Register-Plugin: -PluginRoot re-sync prunes stale files & __pycache__ while preserving shipped PNGs and logs' {
         $dest = Join-Path $tempRoot 'reg_prune'
         & $registerScript -PluginRoot $dest
 
         $staleJs = Join-Path $dest 'sidecars\scanner\obsolete.js'
-        $stalePng = Join-Path $dest 'assets\panel-dark.png'
+        $stalePng = Join-Path $dest 'assets\stale-unused.png'
+        $shippedPng = Join-Path $dest 'assets\panel-dark.png'
         $stalePyDir = Join-Path $dest 'sidecars\scanner\__pycache__'
         $keepLog = Join-Path $dest 'sidecars\scanner\sidecar.log'
 
@@ -140,7 +141,8 @@ try {
         & $registerScript -PluginRoot $dest
 
         Assert-True (-not (Test-Path -LiteralPath $staleJs)) 'Stale js pruned'
-        Assert-True (-not (Test-Path -LiteralPath $stalePng)) 'Stale screenshot pruned'
+        Assert-True (-not (Test-Path -LiteralPath $stalePng)) 'Stale unused png pruned'
+        Assert-True ([System.IO.File]::Exists($shippedPng)) 'Shipped panel-dark.png preserved'
         Assert-True (-not (Test-Path -LiteralPath $stalePyDir)) 'Stale __pycache__ pruned'
         Assert-True ([System.IO.File]::Exists($keepLog)) 'Log file preserved'
     }
